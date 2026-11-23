@@ -221,10 +221,4 @@ def days_until(dt):
 
 @app.template_global()
 def status_class(status):
-    s = str(status or "").lower()
-    if s in ("available", "running", "active", "load complete", "table completed", "in-sync", "healthy", "inservice",
-             "normal", "finished"):
-        return "ok"
-    if any(x in s for x in ("fail", "error", "stopped", "incompatible", "inaccessible", "storage-full", "unhealthy", "outofservice")):
-        return "bad"
-    return "warn"
+    return terms.status_level(status)

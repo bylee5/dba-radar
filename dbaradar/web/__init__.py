@@ -18,6 +18,7 @@ import yaml
 from flask import Flask
 
 from ..history import History
+from ..notify import Notifier
 from ..service import Service
 from ..versions import VersionAnalyzer
 from . import core
@@ -58,6 +59,10 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
     network._net_load()
     # 전체 조회가 끝날 때마다: 접속 검사(한 번이라도 실행한 경우) · 보안취약점 분석을 백그라운드로 갱신
     core.SERVICE.after_refresh = [lambda: network.NET_RAW and network._net_bg(), _warm_versions]
+    # Slack 알림 (데모에서는 보내지 않음)
+    core.NOTIFIER = None if demo else Notifier(cfg, "data", cfg.get("site_name"))
+    if core.NOTIFIER and core.NOTIFIER.enabled:
+        core.SERVICE.after_refresh.append(lambda: core.NOTIFIER.run(core.SERVICE.snapshot(), core.SERVICE.history))
     core.SERVICE.start_collector(interval)
     return app
 

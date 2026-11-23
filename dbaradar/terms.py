@@ -75,6 +75,21 @@ STATUS_TEXT = {
 }
 
 
+_OK_STATUS = ("available", "running", "active", "load complete", "table completed", "in-sync", "healthy", "inservice",
+              "normal", "finished")
+_BAD_STATUS = ("fail", "error", "stopped", "incompatible", "inaccessible", "storage-full", "unhealthy", "outofservice")
+
+
+def status_level(status) -> str:
+    """상태값 → ok / bad / warn (화면 배지 색 · 알림 심각도 공통)."""
+    s = str(status or "").lower()
+    if s in _OK_STATUS:
+        return "ok"
+    if any(x in s for x in _BAD_STATUS):
+        return "bad"
+    return "warn"
+
+
 def term_title(key: str) -> str:
     """'AWS: 보안그룹 · 알리바바: IP 화이트리스트' 형식."""
     t = TERMS.get(key)

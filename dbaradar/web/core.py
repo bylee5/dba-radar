@@ -23,6 +23,7 @@ VERSIONS: "VersionAnalyzer | None" = None
 
 
 VERSION_RESULT: dict = {}
+NOTIFIER = None  # dbaradar.notify.Notifier (notify 설정이 있을 때)
 
 
 DISPLAY_TZ = timezone(timedelta(hours=9))

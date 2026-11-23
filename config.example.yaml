@@ -118,6 +118,24 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
     #   region: cn-hangzhou
     #   instance_id: i-bp1xxxxxxxxxxxx
 
+# notify:                       # Slack 알림 (없으면 보내지 않음)
+#   base_url: https://dbaradar.example.com   # 메시지 속 링크용 이 사이트 주소
+#   repeat_hours: 24              # 계속되는 문제는 24시간마다 다시 알림 (0: 다시 안 보냄)
+#   resolved: true                # 문제가 사라지면 '해소' 를 한 번 알림
+#   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
+#   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
+#   slack:
+#     - name: dba                 # 경로 이름 (반복 방지 기록: data/notify-dba.json)
+#       webhook_env: SLACK_WEBHOOK_URL       # 웹훅 주소가 든 환경변수 이름 — 주소는 여기 적지 않음
+#       events: [changes, replication, checks, collect_errors]
+#       min_severity: warn        # info | warn | bad
+#       accounts: ["*"]           # 계정 이름 패턴 (예: ["prod-*"])
+#     # - name: prod-oncall       # 운영 계정의 심각한 것만 다른 채널로
+#     #   webhook_env: SLACK_WEBHOOK_ONCALL
+#     #   events: [replication, collect_errors]
+#     #   min_severity: bad
+#     #   accounts: ["prod*"]
+
 vmware:                         # 사내 VMware vCenter 의 DB 서버 VM (없으면 이 항목 삭제)
   - name: vcenter               # 화면에서 '계정' 자리에 표시할 이름 (리전 자리는 on-prem)
     host: vcenter.example.local # vCenter 주소 (vSphere REST API, 6.5 이상)

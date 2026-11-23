@@ -221,6 +221,20 @@ class History:
             r["type_label"] = TYPE_LABELS.get(r["rtype"], r["rtype"])
         return rows
 
+    def max_change_id(self) -> int:
+        with self._conn() as c:
+            return int(c.execute("SELECT COALESCE(MAX(id), 0) FROM changes").fetchone()[0])
+
+    def changes_after(self, last_id: int, limit: int = 500) -> list[dict]:
+        """id 가 last_id 보다 큰 변경 (오래된 것부터) — 알림에서 '새로 생긴 변경' 만 고를 때."""
+        with self._conn() as c:
+            rows = [dict(r) for r in c.execute("SELECT * FROM changes WHERE id > ? ORDER BY id LIMIT ?", (last_id, limit))]
+        for r in rows:
+            r["ts"] = datetime.fromisoformat(r["ts"])
+            r["field_label"] = FIELD_LABELS.get(r["field"], r["field"] or "")
+            r["type_label"] = TYPE_LABELS.get(r["rtype"], r["rtype"])
+        return rows
+
     def recent_new_keys(self, days: int = 7) -> set[str]:
         """기준선 이후 최근 N일 안에 처음 발견된 리소스 키."""
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
