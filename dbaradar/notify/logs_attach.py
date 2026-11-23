@@ -139,6 +139,20 @@ def summarize_json_slow(message: str, mask: bool) -> tuple[float, str] | None:
     return secs, f"{secs:.1f}s · {(mask_sql(q) if mask else q)[:220]}"
 
 
+def log_links(d: dict, snap: dict) -> dict:
+    """화면용: DB 의 로그 그룹 링크와 '오류' 로그(엔진별 필터). Aurora · DocDB 멤버는 자기 인스턴스 스트림.
+    반환 {"groups": [{type, group, stream, kind}], "errors": [{group, stream, pattern}]}"""
+    groups = groups_for(d, snap)
+    out = {"groups": [], "errors": []}
+    order = {"error": 0, "slow": 1, None: 2}
+    for g in sorted(groups, key=lambda g: (order.get(_kind(g), 2), _type(g))):
+        k = _kind(g)
+        out["groups"].append({"type": _type(g), "group": g["name"], "stream": g.get("stream"), "kind": k})
+        if k == "error":
+            out["errors"].append({"group": g["name"], "stream": g.get("stream"), "pattern": error_pattern(g, d.get("engine") or "")})
+    return out
+
+
 def summarize_slow(message: str, mask: bool) -> tuple[float, str]:
     """MySQL 슬로 쿼리 이벤트 · PostgreSQL duration 줄 · JSON(DocDB · Neptune) → (초, 한 줄 요약)."""
     if message.lstrip().startswith("{"):

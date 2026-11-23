@@ -15,7 +15,7 @@ ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/me
           "/dms/instance", "/api/dms-metrics", "/api/dms-log-errors", "/refresh", "/settings/notify",
           "/settings/notify/test", "/settings/notify/reset", "/settings/notify/revert", "/settings/notify/mute",
           "/settings/notify/unmute", "/settings/notify/mute-route", "/settings/notify/check-metrics",
-          "/settings/notify/mute-server", "/settings/notify/unmute-server"}
+          "/settings/notify/mute-server", "/settings/notify/unmute-server", "/api/db-log-errors"}
 
 
 class StructureTest(unittest.TestCase):

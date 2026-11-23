@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from datetime import timedelta, timezone
 
 import yaml
@@ -60,6 +61,9 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
     network._net_load()
     # 전체 조회가 끝날 때마다: 접속 검사(한 번이라도 실행한 경우) · 보안취약점 분석을 백그라운드로 갱신
     core.SERVICE.after_refresh = [lambda: network.NET_RAW and network._net_bg(), _warm_versions]
+    if not demo:  # 인벤토리 '오류' 링크 건수를 미리 조회
+        core.SERVICE.after_refresh.append(lambda: threading.Thread(target=inventory.warm_db_log_errors, name="warm-db-log-errors",
+                                                                   daemon=True).start())
     # Slack 알림: 사이트에서 켜고 끌 수 있으므로 항상 만들고, 수집 후 그때의 설정으로 실행
     # 데모: 설정 화면만 (보내지 않음, 기록은 data/demo/ 에 따로)
     if demo:

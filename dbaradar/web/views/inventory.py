@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from flask import abort, request
 
 from ...aws import metrics as mx
 from ...checks import run_checks
+from ...notify import logs_attach
+from ...service import TTLCache
+from ...terms import cloud_of
 from .. import core
 from ..context import METRIC_CACHE, RANGES, fsnap, hours_param, page
 from ..core import VERSION_RESULT, app, svc
@@ -96,9 +100,73 @@ def inventory():
                             if d.get("cluster_id") and f'{d["account"]}|{d["region"]}|{d["cluster_id"]}' in clusters
                             and clusters[f'{d["account"]}|{d["region"]}|{d["cluster_id"]}']["key"] in pos else pos[d["key"]],
                             d["role"] != "cluster", d.get("member_role") != "writer", d["id"]))
+    full = svc().snapshot()  # 클러스터 로그 그룹은 필터와 관계없이 찾아야 함
+    log_links = {d["key"]: logs_attach.log_links(d, full) for d in dbs if cloud_of(d) == "aws"}
     return page("inventory.html", snap=snap, dbs=dbs, kinds=kinds, kind=kind, engine=engine, families=families, fam_total=sum(1 for d in base if d["role"] == "cluster" or not d.get("cluster_id")),
+                log_links=log_links,
                 new_keys=svc().history.recent_new_keys(7), clusters=clusters, db_checks=db_checks,
                 issue_counts=issue_counts, issue=issue)
+
+
+DB_ERR_CACHE = TTLCache(900)
+DB_ERR_LIMIT = 100
+DB_ERR_MAX_AGE = 900          # 수집 주기(기본 10분)마다 백그라운드로 미리 조회 → 화면은 저장된 값을 바로 표시
+DB_ERR_WORKERS = 4            # CloudWatch Logs FilterLogEvents 한도(계정 · 리전당 초당 5회) 안에서
+
+
+def _db_err_loader(d: dict, errs: list[dict]):
+    def load():
+        total, more, last = 0, False, None
+        for e in errs:
+            ev = svc().log_events(d["account"], d["region"], e["group"], e["stream"], 1440, e["pattern"], DB_ERR_LIMIT)
+            total += len(ev)
+            more |= len(ev) >= DB_ERR_LIMIT
+            if ev and (last is None or ev[0]["ts"] > last["ts"]):
+                last = ev[0]
+        return {"count": total, "more": more, "last_ts": last["ts"] if last else None,
+                "last_msg": logs_attach._short(last["message"]) if last else ""}
+    return load
+
+
+def warm_db_log_errors():
+    """수집이 끝난 뒤: 오류 로그가 있는 DB 의 최근 24시간 오류 건수를 미리 조회해 캐시 (화면 로딩을 기다리지 않게)."""
+    snap = svc().snapshot()
+    jobs = []
+    for d in snap["dbs"]:
+        if cloud_of(d) != "aws":
+            continue
+        errs = logs_attach.log_links(d, snap)["errors"]
+        if errs:
+            jobs.append((d, errs))
+
+    def one(job):
+        d, errs = job
+        try:
+            DB_ERR_CACHE.get(("db-log-err", d["key"]), _db_err_loader(d, errs), max_age=DB_ERR_MAX_AGE)
+        except Exception:  # noqa: BLE001 - 화면에서 다시 시도
+            pass
+    with ThreadPoolExecutor(max_workers=DB_ERR_WORKERS) as ex:
+        list(ex.map(one, jobs))
+    return len(jobs)
+
+
+@app.route("/api/db-log-errors")
+def api_db_log_errors():
+    """인벤토리 '오류' 링크: DB 의 오류 로그(엔진별 필터)에서 최근 24시간 건수 · 마지막 줄 (백그라운드로 미리 조회)."""
+    key = request.args.get("key", "")
+    snap = svc().snapshot()
+    d = snap["db_by_key"].get(key)
+    if not d:
+        abort(404)
+    errs = logs_attach.log_links(d, snap)["errors"]
+    if not errs:
+        return {"count": 0, "more": False, "missing": True}
+    try:
+        return DB_ERR_CACHE.get(("db-log-err", key), _db_err_loader(d, errs), max_age=DB_ERR_MAX_AGE)
+    except Exception as e:  # noqa: BLE001
+        if "ResourceNotFound" in str(e):
+            return {"count": 0, "more": False, "missing": True}
+        return {"error": f"{type(e).__name__}: {e}"[:200]}, 502
 
 
 @app.route("/db")

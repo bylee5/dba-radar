@@ -61,6 +61,7 @@ class TTLCache:
         self._locks: dict = {}
         self._glock = threading.Lock()
         self.cleared_at = time.time()
+        self.gen = 0  # 값이 새로 들어오거나 지워질 때마다 증가 → 스냅샷 재사용 판단
 
     def get(self, key, loader, max_age: float | None = None):
         """max_age 보다 오래되지 않았으면 캐시 값을 반환, 아니면 loader 로 갱신.
@@ -81,6 +82,7 @@ class TTLCache:
                 return ent[1]
             val = loader()
             self._data[key] = (time.time(), val)
+            self.gen += 1
             return val
         finally:
             lock.release()
@@ -107,6 +109,7 @@ class TTLCache:
         with self._glock:
             self._data.clear()
             self.cleared_at = time.time()
+            self.gen += 1
 
 
 class Service:
@@ -352,8 +355,24 @@ class Service:
         return out, list(uniq.values())
 
     # ------------------------------------------------------------------ linking
+    SNAPSHOT_REUSE_SECONDS = 60
+
+    def _memo_key(self):
+        return (self.cache.gen, (self.last_refresh or {}).get("at"), getattr(self, "interval", None))
+
     def snapshot(self, accounts=None, regions=None, refresh: float | None = None) -> dict:
-        """refresh=None: 캐시 값 그대로(화면). 숫자: 그보다 오래된 항목을 다시 조회(수집기). 0: 전부 다시 조회."""
+        """refresh=None: 캐시 값 그대로(화면). 숫자: 그보다 오래된 항목을 다시 조회(수집기). 0: 전부 다시 조회.
+        화면 요청(전체 · refresh=None)은 수집 데이터가 바뀌지 않았으면 조립해 둔 스냅샷을 재사용한다 (최대 60초)."""
+        if accounts is None and regions is None and refresh is None:
+            memo = getattr(self, "_memo", None)
+            if memo and memo[0] == self._memo_key() and time.time() - memo[1] < self.SNAPSHOT_REUSE_SECONDS:
+                return memo[2]
+            snap = self._snapshot(None, None, None)
+            self._memo = (self._memo_key(), time.time(), snap)
+            return snap
+        return self._snapshot(accounts, regions, refresh)
+
+    def _snapshot(self, accounts=None, regions=None, refresh: float | None = None) -> dict:
         want_vm = self.vcenters and (not regions or vmware.REGION in regions)
         vm_future = self.pool.submit(self._vms, refresh, accounts) if want_vm else None
         ali_futures, ali_errs, ali_scopes = self._ali_submit(accounts, regions, refresh) if self.ali_accounts else ([], [], [])
