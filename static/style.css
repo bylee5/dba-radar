@@ -411,3 +411,21 @@ th .term { border-bottom-color: var(--muted); }
 nav a.off { opacity: .45; }
 h2.sect { font-size: var(--fs-h1); margin-top: 18px; border-left: 3px solid var(--accent); padding-left: 8px; }
 hr.sect-sep { border: 0; border-top: 1px solid var(--line); margin: 24px 0 8px; }
+
+/* 알림 설정 */
+.nav-setting { padding: 4px 8px; border-radius: 6px; color: var(--muted); margin-right: 6px; }
+.nav-setting.on, .nav-setting:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.notice.bad { border-left-color: var(--bad); color: inherit; }
+.notice ul { margin: 4px 0 0 18px; padding: 0; }
+form.settings fieldset { border: 0; padding: 0; margin: 0; }
+table.form-grid th { text-align: left; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; vertical-align: top; }
+table.form-grid td { padding: 4px 0; }
+table.routes td { vertical-align: top; }
+table.routes tr.new-row td { background: var(--head); }
+.preview { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
+.preview h3 { margin: 2px 0 4px; font-size: var(--fs-h3); }
+form.settings input:not([type=checkbox]), form.settings select {
+  background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font-size: var(--fs-body);
+}
+form.settings input:focus, form.settings select:focus { outline: 1px solid var(--accent); }
+form.settings input[type=time] { color-scheme: dark; }

@@ -37,6 +37,7 @@
     <a href="{{ url_for('changes') }}?{{ qs(days=None, change=None, rtype=None) }}" class="{{ 'on' if ep == 'changes' }}">변경 이력</a>
   </nav>
   <div class="spacer"></div>
+  <a class="small nav-setting {{ 'on' if (ep or '').startswith('notify_settings') }}" href="{{ url_for('notify_settings') }}" title="Slack 알림 · 반복 방지 규칙">⚙ 알림 설정</a>
   {% if demo %}<span class="badge warn" title="AWS 를 호출하지 않는 샘플 데이터">DEMO</span>{% endif %}
   {% if refreshing %}<span class="small refreshing" title="백그라운드에서 AWS 를 다시 조회하는 중입니다. 화면은 기존 데이터로 계속 볼 수 있습니다.">⟳ 갱신 중…</span>
   {% elif snap is defined and snap.fetched_at %}<span class="muted small" title="{% if last_refresh %}마지막 전체 조회 {{ last_refresh.seconds }}초 소요{% endif %}">조회: {{ snap.fetched_at|ago }}</span>{% endif %}
@@ -46,7 +47,7 @@
   </form>
 </header>
 
-{% if ep not in ('log_view', 'dms_task', 'db_detail') %}
+{% if ep not in ('log_view', 'dms_task', 'db_detail') and not (ep or '').startswith('notify_settings') %}
 <form class="filterbar" method="get">
   {% for k in request.args if k not in ('account', 'region', 'cloud') %}
     {% for v in request.args.getlist(k) %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}

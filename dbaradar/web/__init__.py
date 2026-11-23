@@ -5,7 +5,7 @@
   filters   템플릿 필터 · 전역 함수
   context   화면 공통 (계정 · 리전 · 클라우드 필터, page(), fsnap())
   auth      Basic 인증 · 첫 수집 대기 · 새로고침
-  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions)
+  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions · notify_settings)
 
 라우트는 모두 core.app 하나에 등록되므로 url_for('inventory') 같은 엔드포인트 이름은 함수 이름 그대로다.
 """
@@ -19,12 +19,13 @@ from flask import Flask
 
 from ..history import History
 from ..notify import Notifier
+from ..notify.slack import SlackError
 from ..service import Service
 from ..versions import VersionAnalyzer
 from . import core
 from . import auth, filters  # noqa: F401  (등록 순서: 인증 → 필터 → 화면)
 from .core import app, svc
-from .views import aws_pages, dashboard, inventory, network, replication, versions  # noqa: F401
+from .views import aws_pages, dashboard, inventory, network, notify_settings, replication, versions  # noqa: F401
 
 
 def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
@@ -59,10 +60,16 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
     network._net_load()
     # 전체 조회가 끝날 때마다: 접속 검사(한 번이라도 실행한 경우) · 보안취약점 분석을 백그라운드로 갱신
     core.SERVICE.after_refresh = [lambda: network.NET_RAW and network._net_bg(), _warm_versions]
-    # Slack 알림 (데모에서는 보내지 않음)
-    core.NOTIFIER = None if demo else Notifier(cfg, "data", cfg.get("site_name"))
-    if core.NOTIFIER and core.NOTIFIER.enabled:
-        core.SERVICE.after_refresh.append(lambda: core.NOTIFIER.run(core.SERVICE.snapshot(), core.SERVICE.history))
+    # Slack 알림: 사이트에서 켜고 끌 수 있으므로 항상 만들고, 수집 후 그때의 설정으로 실행
+    # 데모: 설정 화면만 (보내지 않음, 기록은 data/demo/ 에 따로)
+    if demo:
+        def _no_send(url, payload):
+            raise SlackError("데모 모드에서는 Slack 으로 보내지 않습니다")
+        core.NOTIFIER = Notifier(cfg, os.path.join("data", "demo"), cfg.get("site_name"), sender=_no_send)
+    else:
+        core.NOTIFIER = Notifier(cfg, "data", cfg.get("site_name"))
+        core.SERVICE.after_refresh.append(
+            lambda: core.NOTIFIER.enabled and core.NOTIFIER.run(core.SERVICE.snapshot(), core.SERVICE.history))
     core.SERVICE.start_collector(interval)
     return app
 

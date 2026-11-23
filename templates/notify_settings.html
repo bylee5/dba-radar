@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_macros.html" import explain %}
+{% block title %}알림 설정{% endblock %}
+{% set SEV_ICON = {'bad': '🔴', 'warn': '🟠', 'info': '🔵'} %}
+{% block content %}
+<h1>알림 설정 <span class="muted small">Slack 웹훅</span></h1>
+
+{% if flash %}<div class="at-banner small">{{ flash }}</div>{% endif %}
+{% if errors %}<div class="notice bad small"><b>저장하지 않았습니다.</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% if demo %}<div class="notice warn small">데모 모드에서는 Slack 으로 보내지 않습니다 (설정 화면만 확인용).</div>{% endif %}
+{% if editable and not basic_auth %}<div class="notice warn small">Basic 인증(<code>DBARADAR_BASIC_AUTH</code>)이 꺼져 있어 이 사이트에 접속할 수 있는 누구나 알림 설정을 바꿀 수 있습니다.</div>{% endif %}
+{% if not editable %}<div class="notice small">config.yaml 의 <code>notify.web_edit: false</code> — 이 화면에서는 보기만 할 수 있습니다.</div>{% endif %}
+
+<p class="muted small">
+  설정 출처: <b>{{ {'site': '이 화면에서 저장한 설정', 'config': 'config.yaml 의 notify:', 'none': '없음 (알림 꺼짐)'}[n.source] }}</b>
+  {% if n.source == 'site' and meta.updated_at %} · 마지막 저장 {{ meta.updated_at|dt_epoch }}{% if meta.updated_by %} ({{ meta.updated_by }}){% endif %}{% endif %}
+  · 수집이 끝날 때마다 알릴 것을 계산합니다.
+</p>
+
+{% call explain('반복 방지 규칙') %}<p>
+  처음 생긴 문제는 바로 보내고, <b>같은 문제가 계속되면 반복 주기마다 한 번</b>만 다시 보냅니다 (0 이면 다시 보내지 않음).
+  상태가 바뀌면 (예: 복제 작업 중지 → 오류) 다시 보내고, 문제가 사라지면 '해소' 를 한 번 보냅니다. DB 변경 이력은 한 번만 보냅니다.
+  조용한 시간에는 보내지 않고 끝난 뒤 모아서 보냅니다. 보내기에 실패하면 다음 수집 때 다시 시도합니다.
+  경로를 처음 켜거나 기록을 초기화하면 그때 있는 문제는 '이미 알림' 으로 기록하고 시작 안내만 보냅니다.</p>{% endcall %}
+
+<form method="post" action="{{ url_for('notify_settings_save') }}" class="settings">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset {{ 'disabled' if not editable }}>
+  <h2>공통 · 반복 방지</h2>
+  <table class="form-grid small">
+    <tr><th>사이트 주소</th><td><input type="url" name="base_url" value="{{ conf.base_url or '' }}" placeholder="https://dbaradar.example.com" size="40">
+      <span class="muted">메시지의 항목을 누르면 이 사이트의 해당 화면으로 이동 (비우면 링크 없이 글자만)</span></td></tr>
+    <tr><th>반복 주기</th><td><input type="number" name="repeat_hours" value="{{ conf.repeat_hours|int if conf.repeat_hours == conf.repeat_hours|int else conf.repeat_hours }}" min="0" max="720" step="0.5" style="width:6em"> 시간
+      <span class="muted">같은 문제가 계속될 때 다시 알리는 간격 · 0 = 다시 보내지 않음</span></td></tr>
+    <tr><th>해소 알림</th><td><label><input type="checkbox" name="resolved" value="1" {{ 'checked' if conf.resolved }}> 문제가 사라지면 '해소' 를 한 번 보냄</label></td></tr>
+    <tr><th>조용한 시간</th><td><input type="time" name="quiet_start" value="{{ quiet_start }}"> ~ <input type="time" name="quiet_end" value="{{ quiet_end }}">
+      <span class="muted">(선택, 표시 시간대 기준) 이 시간에는 보내지 않고 끝난 뒤 모아서 · 비우면 항상 보냄</span></td></tr>
+    <tr><th>메시지당 최대</th><td><input type="number" name="max_items" value="{{ conf.max_items }}" min="1" max="50" style="width:5em"> 건
+      <span class="muted">넘으면 '외 N건' 으로 줄임</span></td></tr>
+  </table>
+
+  <h2>Slack 경로 <span class="muted small">채널마다 웹훅 하나 · 보낼 종류 · 심각도 · 계정을 따로</span></h2>
+  <p class="muted small">웹훅 주소는 비밀값이라 여기에 넣지 않습니다. 서버의 환경변수에 넣고 <b>환경변수 이름</b>만 입력하세요.</p>
+  <div class="scroll">
+  <table class="grid small routes">
+    <thead><tr><th>사용</th><th>이름</th><th>웹훅 환경변수</th><th>알릴 종류</th><th>심각도</th><th>계정 패턴</th><th>삭제</th><th></th></tr></thead>
+    <tbody>
+    {% for r in (conf.slack or []) + [{'name': '', 'webhook_env': 'SLACK_WEBHOOK_URL', 'events': events.keys()|list, 'min_severity': 'warn', 'accounts': ['*'], 'enabled': True, '_new': True}] %}
+    {% set i = loop.index0 %}
+    <tr class="{{ 'new-row' if r._new }}">
+      <td><input type="checkbox" name="r{{ i }}_enabled" value="1" {{ 'checked' if r.enabled is not defined or r.enabled }} title="끄면 설정은 두고 보내기만 멈춤"></td>
+      <td><input name="r{{ i }}_name" value="{{ r.name }}" placeholder="{{ '새 경로 이름 (예: dba)' if r._new }}" size="12" pattern="[A-Za-z0-9_.\-]{1,40}"></td>
+      <td><input name="r{{ i }}_webhook_env" value="{{ r.webhook_env }}" size="20">
+        {% if not r._new %}{% if env_set.get(r.webhook_env) %}<span class="ok-text" title="서버에 이 환경변수가 있음 (값은 표시하지 않음)">✓ 설정됨</span>{% else %}<span class="bad-text" title="서버 프로세스에 이 환경변수가 없음 — 설정 후 서버 재시작 필요">✗ 없음</span>{% endif %}{% endif %}</td>
+      <td class="nowrap">{% for k, t in events.items() %}<label title="{{ t }}"><input type="checkbox" name="r{{ i }}_ev_{{ k }}" value="1" {{ 'checked' if k in (r.events or []) }}> {{ t.split(' (')[0] }}</label><br>{% endfor %}</td>
+      <td><select name="r{{ i }}_min_severity">{% for k, t in severities.items() %}<option value="{{ k }}" {{ 'selected' if r.min_severity == k }}>{{ t }}</option>{% endfor %}</select></td>
+      <td><input name="r{{ i }}_accounts" value="{{ (r.accounts or ['*'])|join(', ') }}" size="16" title="쉼표로 구분, * 와일드카드 (예: prod-*, ali-*)" list="acct-list"></td>
+      <td>{% if not r._new %}<input type="checkbox" name="r{{ i }}_delete" value="1" title="저장하면 이 경로 삭제">{% endif %}</td>
+      <td class="nowrap">{% if not r._new and stores.get(r.name) %}<button class="btn ghost small" formaction="{{ url_for('notify_settings_test') }}" name="route" value="{{ r.name }}" title="저장된 설정 기준으로 테스트 메시지 1건">테스트</button>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <datalist id="acct-list">{% for a in accounts %}<option value="{{ a }}">{% endfor %}<option value="*"></datalist>
+  <p><button class="btn">저장</button>
+    {% if n.source == 'site' and editable %}<button class="btn ghost small" formaction="{{ url_for('notify_settings_revert') }}" onclick="return confirm('이 화면에서 저장한 설정을 지우고 config.yaml 의 notify: 로 돌아갈까요?')">config.yaml 설정으로 되돌리기</button>{% endif %}</p>
+  </fieldset>
+</form>
+
+<h2>지금 수집 결과로 미리보기 <span class="muted small">보내지 않음 · 저장된 설정 기준</span></h2>
+{% for p in preview %}
+<div class="preview">
+  <h3>{{ p.route }}{% if stores.get(p.route) and not stores[p.route].enabled %} <span class="muted small">(일시 중지)</span>{% endif %}</h3>
+  {% if p.error %}<p class="bad-text small">{{ p.error }}</p>
+  {% elif p.baseline %}<p class="small muted">아직 시작 전 — 다음 수집 때 현재 문제 <b>{{ p.active|length }}건</b>을 기준점으로 기록하고 시작 안내 1건만 보냅니다.</p>
+  {% else %}
+    {% if p.quiet %}<p class="small warn-text">지금은 조용한 시간이라 끝난 뒤 보냅니다.</p>{% endif %}
+    {% if p.send or p.gone %}
+    <ul class="small">{% for a in p.send %}<li>{{ SEV_ICON.get(a.severity) }} {{ a.title }} <span class="muted">{{ {'new': '새 문제', 'changed': '상태 변경', 'repeat': '반복 주기 도래'}.get(a.why, '') }}</span></li>{% endfor %}
+      {% for g in p.gone %}<li>✅ <s>{{ g.title }}</s> <span class="muted">해소</span></li>{% endfor %}</ul>
+    {% else %}<p class="small muted">보낼 알림 없음 (진행 중인 문제 {{ p.active|rejectattr('state', 'equalto', 'once')|list|length }}건은 이미 알림)</p>{% endif %}
+  {% endif %}
+</div>
+{% else %}<p class="muted small">설정된 경로가 없습니다. 위에서 경로를 추가하고 저장하세요.</p>{% endfor %}
+
+<h2>반복 방지 기록 <span class="muted small">이미 알린 진행 중인 문제 — 반복 주기가 지나거나 상태가 바뀌면 다시 알림</span></h2>
+{% for r in n.all_routes %}
+{% set recs = r.records() %}
+<div class="preview">
+  <h3>{{ r.name }} <span class="muted small">{{ recs|length }}건</span>
+    {% if r.status.error %}<span class="bad-text small" title="마지막 전송 오류">· 전송 실패: {{ r.status.error }}</span>
+    {% elif r.status.ok %}<span class="ok-text small">· 마지막 전송 성공</span>{% endif %}</h3>
+  {% if recs %}
+  <table class="grid small">
+    <tr><th></th><th>알림</th><th>처음</th><th>마지막으로 보냄</th><th class="num">보낸 횟수</th></tr>
+    {% for x in recs[:100] %}
+    <tr><td>{{ SEV_ICON.get(x.severity) }}</td><td>{% if x.path %}<a href="{{ x.path }}">{{ x.title }}</a>{% else %}{{ x.title }}{% endif %}</td>
+      <td class="nowrap">{{ x.first|dt_epoch }}</td><td class="nowrap">{{ x.last_sent|dt_epoch }}</td><td class="num">{{ x.count }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted small">기록 없음</p>{% endif %}
+  {% if editable %}
+  <form method="post" action="{{ url_for('notify_settings_reset') }}" onsubmit="return confirm('{{ r.name }} 의 반복 방지 기록을 지울까요? 다음 수집 때 현재 문제를 기준점으로 다시 기록합니다.')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="route" value="{{ r.name }}">
+    <button class="btn ghost small">기록 초기화</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

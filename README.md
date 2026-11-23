@@ -290,7 +290,16 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 
 ## Slack 알림
 
-수집이 끝날 때마다(기본 10분) 알릴 것을 계산해 Slack Incoming Webhook 으로 보냅니다. 설정은 `config.example.yaml` 의 `notify:` 참고.
+수집이 끝날 때마다(기본 10분) 알릴 것을 계산해 Slack Incoming Webhook 으로 보냅니다.
+
+**설정은 사이트 오른쪽 위 [⚙ 알림 설정] 화면**에서 합니다 (또는 `config.yaml` 의 `notify:` — `config.example.yaml` 참고).
+- 공통: 사이트 주소(메시지 링크), 반복 주기, 해소 알림, 조용한 시간, 메시지당 최대 건수
+- Slack 경로(채널)별: 사용/일시 중지, 웹훅 **환경변수 이름**, 알릴 종류, 최소 심각도, 계정 패턴 · [테스트] 버튼
+- 지금 수집 결과로 **미리보기** (보내지 않음), 경로별 **반복 방지 기록**(이미 알린 진행 중인 문제)과 [기록 초기화]
+- 화면에서 저장하면 `data/notify-settings.json` 에 저장되어 `config.yaml` 의 `notify:` 보다 우선하고, 서버 재시작 없이 다음 수집부터 적용됩니다.
+  [config.yaml 설정으로 되돌리기] 로 화면 설정을 지울 수 있습니다. `config.yaml` 은 프로그램이 고쳐 쓰지 않습니다.
+- 화면에서 바꾸지 못하게 하려면 `config.yaml` 에 `notify: {web_edit: false}` (보기만 가능).
+  Basic 인증(`DBARADAR_BASIC_AUTH`)이 꺼져 있으면 화면에 경고를 표시합니다. 저장 폼은 CSRF 토큰으로 보호합니다.
 
 | 종류 (`events`) | 알리는 것 | 심각도 |
 |---|---|---|
@@ -401,4 +410,5 @@ python -m unittest tests.test_vmware -v           # 파일 하나만
 | `test_app_detail.py` | DB 상세(유형별) · 데이터 복제 상세 · 로그 보기 · 지표/로그 API · 접속 검사 대상 · 새로고침 · Basic 인증 · 템플릿 필터 |
 | `test_aws_s3_lambdas.py` | S3 설정 조회 상태 · 퍼블릭 판정, Lambda 환경변수 호스트 추출(값 미저장) · 런타임 지원 상태, 권한 없음 기억 |
 | `test_notify.py` | 알림 만들기(종류별 · 심각도), 반복 방지(새 문제 · 상태 변경 · 반복 주기 · 해소 · 조용한 시간 · 재시작), Slack 메시지 · 전송(429 재시도 · 웹훅 주소 비노출), 첫 실행 기준점 · 실패 시 재시도 |
+| `test_notify_settings.py` | 알림 설정 화면: 입력 검증(웹훅 주소 직접 입력 거부 · 비노출), 저장 · 즉시 반영 · 재시작 후 유지 · 되돌리기, 일시 중지, 미리보기(보내지 않음), 기록 초기화, CSRF · 보기 전용 |
 | `test_structure.py` | 모든 모듈 import, 예전 모듈 제거 확인, 수집기 · 데이터셋 · 화면 라우트 연결 |

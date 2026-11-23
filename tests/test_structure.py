@@ -12,7 +12,8 @@ ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/me
           "/domains", "/s3", "/lambda", "/elb", "/events", "/network", "/network/run", "/network/targets.json",
           "/network/upload", "/network/clear", "/network/agent/<name>", "/api/netcheck/targets",
           "/api/netcheck/results", "/versions", "/logs", "/logs/view", "/replication", "/dms", "/dts", "/dms/task",
-          "/dms/instance", "/api/dms-metrics", "/api/dms-log-errors", "/refresh"}
+          "/dms/instance", "/api/dms-metrics", "/api/dms-log-errors", "/refresh", "/settings/notify",
+          "/settings/notify/test", "/settings/notify/reset", "/settings/notify/revert"}
 
 
 class StructureTest(unittest.TestCase):

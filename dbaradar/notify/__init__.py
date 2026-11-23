@@ -16,6 +16,8 @@ config.yaml 예시
         min_severity: warn                    # info | warn | bad
         accounts: ["*"]                       # 계정 이름 패턴
 
+사이트의 [알림 설정] 화면에서 바꾸면 data/notify-settings.json 에 저장되고 이 값이 config.yaml 보다 우선한다.
+
 테스트 메시지:  python -m dbaradar.notify --test [--config config.yaml]
 """
 from __future__ import annotations
@@ -28,6 +30,7 @@ import time
 from datetime import datetime, timezone
 
 from . import alerts as alerts_mod
+from . import config as config_mod
 from . import slack
 from .dedup import DedupStore, in_quiet
 
@@ -47,6 +50,7 @@ class Route:
         self.events = tuple(e for e in (conf.get("events") or alerts_mod.EVENTS) if e in alerts_mod.EVENTS)
         self.min_rank = alerts_mod.SEVERITY_RANK.get(conf.get("min_severity") or defaults.get("min_severity") or "warn", 1)
         self.accounts = conf.get("accounts") or ["*"]
+        self.enabled = conf.get("enabled", True) is not False   # 사이트에서 '일시 중지' 가능
         pick = lambda k, d: conf[k] if k in conf else defaults.get(k, d)  # noqa: E731
         self.repeat_hours = float(pick("repeat_hours", 24))
         self.resolved = bool(pick("resolved", True))
@@ -59,6 +63,16 @@ class Route:
     def webhook(self) -> str:
         return os.environ.get(self.webhook_env, "")
 
+    @property
+    def webhook_set(self) -> bool:
+        return bool(self.webhook)
+
+    def records(self) -> list[dict]:
+        """반복 방지 기록 중 진행 중인 문제 (화면 표시용, 심각한 것 · 오래된 것 먼저)."""
+        out = [{"key": k, **v} for k, v in self.store.data.get("alerts", {}).items() if v.get("state") != "once"]
+        order = {"bad": 0, "warn": 1, "info": 2}
+        return sorted(out, key=lambda r: (order.get(r.get("severity"), 9), r.get("first", 0)))
+
     def wants(self, a: dict) -> bool:
         return (a["event"] in self.events and alerts_mod.SEVERITY_RANK.get(a["severity"], 0) >= self.min_rank
                 and any(fnmatch.fnmatchcase(a.get("account") or "", str(p)) for p in self.accounts))
@@ -66,15 +80,67 @@ class Route:
 
 class Notifier:
     def __init__(self, settings: dict, data_dir: str = "data", site_name: str | None = None, sender=None, clock=time.time):
-        self.settings = settings
-        conf = settings.get("notify") or {}
-        self.base_url = (conf.get("base_url") or "").strip()
+        self.data_dir = data_dir
+        self.config_notify = settings.get("notify") or {}
         self.site = site_name or settings.get("site_name") or "DBA Radar"
         self.tz = float(settings.get("display_utc_offset_hours", 9))
-        self.routes = [Route(r, conf, data_dir) for r in (conf.get("slack") or []) if isinstance(r, dict)]
         self.sender = sender or slack.send
         self.clock = clock
         self._lock = threading.Lock()
+        self.base_settings = settings
+        conf, self.source = config_mod.load(self.config_notify, data_dir)
+        self._apply(conf)
+
+    def _apply(self, conf: dict):
+        self.conf = conf
+        self.settings = {**self.base_settings, "notify": conf}
+        self.base_url = (conf.get("base_url") or "").strip()
+        all_routes = [Route(r, conf, self.data_dir) for r in (conf.get("slack") or []) if isinstance(r, dict)]
+        self.all_routes = all_routes
+        self.routes = [r for r in all_routes if r.enabled]
+
+    def reconfigure(self, conf: dict, by: str = ""):
+        """사이트에서 저장: 파일에 기록하고 즉시 반영 (반복 방지 기록은 경로 이름별로 유지)."""
+        with self._lock:
+            config_mod.save(conf, self.data_dir, by)
+            self.source = "site"
+            self._apply({**config_mod.DEFAULTS, **conf})
+
+    def revert_to_config(self):
+        """사이트 설정 삭제 → config.yaml 의 notify: 로 돌아감."""
+        with self._lock:
+            config_mod.remove(self.data_dir)
+            conf, self.source = config_mod.load(self.config_notify, self.data_dir)
+            self._apply(conf)
+
+    def route(self, name: str) -> Route | None:
+        return next((r for r in self.all_routes if r.name == name), None)
+
+    def reset(self, name: str) -> bool:
+        """반복 방지 기록 초기화 → 다음 수집 때 현재 문제를 기준점으로 다시 기록하고 시작 안내."""
+        r = self.route(name)
+        if not r:
+            return False
+        with self._lock:
+            r.store.data = {"alerts": {}, "meta": {}}
+            r.store.save()
+        return True
+
+    def preview(self, snap: dict, history=None) -> list[dict]:
+        """지금 수집 결과로 계산했을 때 경로별로 보낼 알림 (보내지도 기록하지도 않음)."""
+        out = []
+        for r in self.all_routes:
+            last_id = int(r.store.meta("last_change_id") or 0)
+            new_changes = history.changes_after(last_id) if (history is not None and "changes" in r.events and r.store.initialized) else []
+            al = [a for a in alerts_mod.build(snap, self.settings, new_changes, r.events) if r.wants(a)]
+            if not r.store.initialized:
+                out.append({"route": r.name, "baseline": True, "active": [a for a in al if a["state"] != "once"],
+                            "send": [], "gone": []})
+                continue
+            send, gone = r.store.plan(al, r.repeat_hours, r.resolved, self.clock())
+            out.append({"route": r.name, "baseline": False, "active": al, "send": send, "gone": gone,
+                        "quiet": in_quiet(r.quiet_hours, self.tz)})
+        return out
 
     @property
     def enabled(self) -> bool:
@@ -135,9 +201,11 @@ class Notifier:
             r.status = {"at": self.clock(), "error": msg}
             return msg
 
-    def send_test(self) -> list[dict]:
+    def send_test(self, name: str | None = None) -> list[dict]:
         out = []
-        for r in self.routes:
+        for r in (self.all_routes if name else self.routes):
+            if name and r.name != name:
+                continue
             msg = {"text": f"{self.site} 알림 테스트 — {datetime.now(timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')} "
                            f"(경로 '{r.name}', 종류 {', '.join(r.events)})"}
             out.append({"route": r.name, "error": self._send(r, msg)})

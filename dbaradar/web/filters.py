@@ -24,6 +24,20 @@ def f_dt(v):
     return v.astimezone(core.DISPLAY_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
+@app.template_filter("dt_epoch")
+def f_dt_epoch(v):
+    """epoch 초(숫자) 또는 ISO 문자열 → 표시 시간대 'YYYY-MM-DD HH:MM'."""
+    if v in (None, ""):
+        return "-"
+    try:
+        d = datetime.fromtimestamp(float(v), timezone.utc) if isinstance(v, (int, float)) else datetime.fromisoformat(str(v))
+    except (ValueError, OSError):
+        return str(v)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone(core.DISPLAY_TZ).strftime("%Y-%m-%d %H:%M")
+
+
 @app.template_filter("dur")
 def f_dur(sec):
     """초 → '90초' / '10분' / '1시간' / '1시간 30분' / '2일'."""

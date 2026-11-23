@@ -124,6 +124,7 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
 #   resolved: true                # 문제가 사라지면 '해소' 를 한 번 알림
 #   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
 #   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
+#   # web_edit: false             # 사이트 [알림 설정] 화면에서 바꾸지 못하게 (보기만)
 #   slack:
 #     - name: dba                 # 경로 이름 (반복 방지 기록: data/notify-dba.json)
 #       webhook_env: SLACK_WEBHOOK_URL       # 웹훅 주소가 든 환경변수 이름 — 주소는 여기 적지 않음
