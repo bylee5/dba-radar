@@ -116,15 +116,17 @@ DB_ERR_WORKERS = 4            # CloudWatch Logs FilterLogEvents 한도(계정 ·
 
 def _db_err_loader(d: dict, errs: list[dict]):
     def load():
-        total, more, last = 0, False, None
+        total, more, events = 0, False, []
         for e in errs:
             ev = svc().log_events(d["account"], d["region"], e["group"], e["stream"], 1440, e["pattern"], DB_ERR_LIMIT)
             total += len(ev)
             more |= len(ev) >= DB_ERR_LIMIT
-            if ev and (last is None or ev[0]["ts"] > last["ts"]):
-                last = ev[0]
+            events += ev
+        events.sort(key=lambda x: -x["ts"])
+        last = events[0] if events else None
         return {"count": total, "more": more, "last_ts": last["ts"] if last else None,
-                "last_msg": logs_attach._short(last["message"]) if last else ""}
+                "last_msg": logs_attach._short(last["message"]) if last else "",
+                "recent": [{"ts": x["ts"], "msg": logs_attach._short(x["message"])} for x in events[:5]]}
     return load
 
 
@@ -199,7 +201,11 @@ def db_detail():
             net += [r for r in e["rows"] if r["key"] == d["key"]]
     my_keys = {d["key"]} | ({cluster["key"]} if cluster else set())
     checks = [c for c in run_checks(snap, svc().settings) if c["db_key"] in my_keys]
+    ll = logs_attach.log_links(d, snap) if cloud_of(d) == "aws" else {"groups": [], "errors": []}
+    stream_of = {g["group"]: g["stream"] for g in ll["groups"]}
+    kind_of = {g["group"]: g["kind"] for g in ll["groups"]}
     return page("db_detail.html", snap=snap, d=d, related=related, cluster=cluster, log_groups=log_groups, domains=domains, rec_types=REC_TYPES,
+                log_links=ll, stream_of=stream_of, kind_of=kind_of,
                 checks=checks,
                 cluster_subs=cluster_subs, BAD_CATS=BAD_CATS, WARN_CATS=WARN_CATS, net=net, ver=ver,
                 net_at=max((r["at"] for r in NET_RAW.values()), default=None), net_locs=net_locs_,

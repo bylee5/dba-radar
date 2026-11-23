@@ -95,6 +95,30 @@ class InventoryPageTest(unittest.TestCase):
         d = next(d for d in self.snap["dbs"] if logs_attach.log_links(d, self.snap)["errors"])
         self.assertIsNotNone(inventory.DB_ERR_CACHE.peek(("db-log-err", d["key"])))          # 화면은 저장된 값을 바로 사용
 
+    def test_detail_page_links(self):
+        d = next(d for d in self.snap["dbs"] if logs_attach.log_links(d, self.snap)["errors"])
+        body = self.client.get("/db?key=" + d["key"]).get_data(as_text=True)
+        self.assertIn('id="detail-err-link"', body)
+        self.assertIn("최근 1시간:", body)
+        self.assertIn("<th>로그 클래스</th>", body)                                            # 로그 클래스 (인스턴스 사양 아님)
+        self.assertIn(">바로 보기<", body)
+        data = json.loads(self.client.get("/api/db-log-errors?key=" + d["key"]).get_data(as_text=True))
+        self.assertIsInstance(data.get("recent"), list)                                        # 최근 오류 줄
+        self.assertLessEqual(len(data["recent"]), 5)
+
+    def test_detail_aurora_member_stream(self):
+        m = next((d for d in self.snap["dbs"] if d.get("cluster_id") and logs_attach.log_links(d, self.snap)["groups"]), None)
+        if not m:
+            self.skipTest("데모에 로그 그룹이 있는 클러스터 멤버 없음")
+        body = self.client.get("/db?key=" + m["key"]).get_data(as_text=True)
+        self.assertIn("이 인스턴스(" + m["id"] + ")의 로그만", body)
+        self.assertIn("stream=" + m["id"], body.replace("&amp;", "&"))
+
+    def test_detail_alibaba_has_no_links(self):
+        ali = next(d for d in self.snap["dbs"] if d.get("cloud") == "ali")
+        body = self.client.get("/db?key=" + ali["key"]).get_data(as_text=True)
+        self.assertNotIn('id="detail-err-link"', body)
+
     def test_non_aws_unchanged(self):
         body = self.client.get("/inventory?cloud=ali").get_data(as_text=True)
         self.assertNotIn('class="db-err-link"', body)
