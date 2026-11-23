@@ -9,7 +9,7 @@
 </span>
 {% endblock %}
 {% block content %}
-<h1>로드밸런서 (ELB) <span class="muted small">DB 를 대상으로 하는 LB {{ n_lb }}개 · DB {{ n_db }}개 · 전체 LB {{ n_all }}개</span> {{ fetched(snap, ['elb', 'rds']) }}</h1>
+<h1>{{ term('lb') }} <span class="muted small">DB 를 대상으로 하는 LB {{ n_lb }}개 · DB {{ n_db }}개 · 전체 LB {{ n_all }}개</span> {{ fetched(snap, ['elb', 'rds']) }}</h1>
 {{ issues([
   {'lv': 'bad', 'label': '헬스 체크 비정상 DB 대상', 'n': n_unhealthy, 'href': '#elbt'},
   {'lv': 'bad', 'label': 'DB 를 대상으로 하는 인터넷 공개 LB', 'n': n_public, 'href': '#elbt'},

@@ -89,7 +89,7 @@ accounts:
 | `DbBackupAndReservation` | DB 인벤토리(백업·RI 컬럼), DB 상세 | 스냅샷, 클러스터 스냅샷, 자동 백업, 예약 인스턴스 |
 | `NetworkCheck` | 접속 검사, DB 상세, Lambda(보안그룹으로 DB 연결) | `ec2:DescribeSecurityGroups` |
 | `InternalDomains` | 내부 도메인 | Route 53 호스팅 영역·레코드 |
-| `LoadBalancers` | ELB | ALB/NLB/GWLB·Classic LB, 대상 그룹, 헬스 |
+| `LoadBalancers` | 로드밸런서 | ALB/NLB/GWLB·Classic LB, 대상 그룹, 헬스 |
 | `CloudWatchLogs` | CloudWatch 로그, Lambda(로그 보관 기간) | 로그 그룹·스트림·이벤트 |
 | `Dms` | DMS | 복제 인스턴스·태스크·엔드포인트·테이블 통계·Serverless |
 | `S3` | S3 | 버킷 목록·암호화·버전 관리·퍼블릭 액세스 차단·정책 상태·수명 주기·로그·복제·태그·객체 잠금 |
@@ -140,7 +140,7 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 - 화면의 계정/리전 필터는 표시만 거릅니다. 내부적으로는 항상 전체 계정을 조회하므로, A 계정의 호스팅 영역이 B 계정 DB 를 가리키는 경우도 매칭됩니다.
 - **도메인 매칭**: 레코드 값(CNAME / A / Alias)을 RDS 인스턴스·클러스터·리더·커스텀 엔드포인트, DocDB 엔드포인트, EC2 Private DNS/IP 와 비교합니다. CNAME 이 다른 내부 레코드를 가리키면 최대 5단계까지 따라갑니다.
 - **로그 그룹 매칭**: `/aws/rds/instance|cluster/<id>/<type>` 과 `/aws/docdb/<cluster>/<type>` 은 이름으로 매칭합니다. EC2 로그 그룹은 이름에 인스턴스 ID 나 Name 태그가 들어 있으면 연결합니다. 예: `/ec2/db/prod-legacy-mysql01/error`. DMS 는 `dms-tasks-<복제인스턴스ID>` 로 매칭하고, 스트림 `dms-task-<태스크 리소스 ID>` 를 태스크 이름으로 바꿔 표시합니다. DMS 권한이 없어도 CloudWatch 지표(`AWS/DMS`)와 로그 그룹으로 복제 인스턴스·태스크를 찾아 메트릭과 로그를 보여줍니다.
-- **ELB 매칭**: ALB·NLB·GWLB 대상 그룹과 Classic LB 등록 인스턴스를 DB 와 대조합니다. 인스턴스 대상은 EC2 인스턴스 ID, IP 대상은 EC2 Private IP 및 RDS 엔드포인트의 현재 IP(DNS 조회)로 매칭합니다. DB 하나만 가리키는 LB 의 DNS 는 도메인 매칭에도 사용됩니다.
+- **로드밸런서(ELB) 매칭**: ALB·NLB·GWLB 대상 그룹과 Classic LB 등록 인스턴스를 DB 와 대조합니다. 인스턴스 대상은 EC2 인스턴스 ID, IP 대상은 EC2 Private IP 및 RDS 엔드포인트의 현재 IP(DNS 조회)로 매칭합니다. DB 하나만 가리키는 LB 의 DNS 는 도메인 매칭에도 사용됩니다.
 
 ## 보안취약점 (버전 · 보안 패치)
 
@@ -232,7 +232,7 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 | 접속 검사 위치 | `type: ec2` (자기 자신, `mode: local`) | `type: ecs` (자기 자신, `mode: local`) |
 | 구분 | `site_name: DBA Radar · AWS` | `site_name: DBA Radar · 알리바바` |
 
-- AWS 계정이 없는 설치본은 AWS 전용 메뉴(내부 도메인 · ELB · DB 로그 · S3 · Lambda · 메트릭 · 이벤트 · 유지관리)와
+- AWS 계정이 없는 설치본은 AWS 전용 메뉴(내부 도메인 · 로드밸런서 · DB 로그 · S3 · Lambda · 메트릭 · 이벤트 · 유지관리)와
   대시보드의 AWS 카드·목록을 숨기고, 데이터 복제 화면에는 DTS 만 표시합니다.
 - `site_links` 로 서로의 주소를 넣으면 상단에 다른 설치본으로 가는 링크가 표시됩니다.
 - 변경 이력·접속 검사 결과는 설치본마다 따로 저장됩니다 (`data/`).

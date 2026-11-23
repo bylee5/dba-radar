@@ -61,7 +61,7 @@
                    'ali_ecs': '알리바바 ECS DB·보안그룹', 'ali_partial': '알리바바 세부 조회', 'ali_dts': '알리바바 DTS',
                    'rds': 'RDS·Aurora·DocDB', 'ec2': 'EC2 설치형 DB', 'vm': 'VM DB (vCenter)', 'route53': 'Route 53',
                    'logs': 'CloudWatch 로그 그룹', 'dms': 'DMS', 'dmsm': 'DMS 메트릭', 'maint': '유지관리', 'recs': '권장사항',
-                   'elb': 'ELB', 'events': '이벤트', 'subs': '이벤트 구독', 'sg': '보안그룹', 's3': 'S3', 'lambda': 'Lambda'} %}
+                   'elb': '로드밸런서', 'events': '이벤트', 'subs': '이벤트 구독', 'sg': '보안그룹', 's3': 'S3', 'lambda': 'Lambda'} %}
 {% macro fetched(snap, keys, label='조회') -%}
 {%- set ds = snap.ds_at or {} -%}
 {%- set per = snap.ds_period or {} -%}

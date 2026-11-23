@@ -17,7 +17,7 @@
     <a href="{{ url_for('inventory') }}?{{ qs(kind=None) }}" class="{{ 'on' if ep in ('inventory', 'db_detail') }}">DB 인벤토리</a>
     {% if has_aws %}
     <a href="{{ url_for('domains') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'domains' }}{{ ' off' if aws_off }}" title="{{ term_plain('private_dns') }} — AWS Route 53 (알리바바 PrivateZone 은 수집 안 함)">내부 도메인</a>
-    <a href="{{ url_for('elb') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'elb' }}{{ ' off' if aws_off }}" title="AWS 전용">ELB</a>
+    <a href="{{ url_for('elb') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'elb' }}{{ ' off' if aws_off }}" title="AWS ELB (ALB · NLB · GWLB · Classic) — AWS 전용">로드밸런서</a>
     <a href="{{ url_for('logs') }}?{{ qs(source=None) }}" class="{{ 'on' if ep in ('logs', 'log_view') }}{{ ' off' if aws_off }}" title="AWS CloudWatch Logs (알리바바 SLS 는 수집 안 함)">DB 로그</a>
     {% endif %}
     {% if has_aws or has_ali %}<a href="{{ url_for('replication') }}?{{ qs(src=None) }}" class="{{ 'on' if ep in ('replication', 'dms_task', 'dms_instance') }}" title="AWS DMS · 알리바바 DTS">데이터 복제</a>{% endif %}

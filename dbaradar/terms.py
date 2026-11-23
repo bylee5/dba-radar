@@ -26,6 +26,7 @@ TERMS: dict[str, tuple[str, dict[str, str]]] = {
     "param_group": ("파라미터 그룹", {"aws": "DB 파라미터 그룹 · 클러스터 파라미터 그룹", "ali": "파라미터 템플릿"}),
     "option_group": ("옵션 그룹", {"aws": "옵션 그룹 (Oracle · SQL Server)", "ali": "해당 없음"}),
     "endpoint": ("엔드포인트", {"aws": "Endpoint", "ali": "연결 주소 (Connection String)", "vm": "호스트명"}),
+    "lb": ("로드밸런서", {"aws": "ELB (ALB · NLB · GWLB · Classic LB)", "ali": "SLB · ALB · NLB (수집 안 함)"}),
     "private_dns": ("내부 도메인", {"aws": "Route 53 프라이빗 호스팅 영역", "ali": "PrivateZone (수집 안 함)"}),
     "db_log": ("DB 로그", {"aws": "CloudWatch Logs", "ali": "SLS (수집 안 함)"}),
     "replication": ("데이터 복제", {"aws": "DMS (Database Migration Service)", "ali": "DTS (Data Transmission Service)"}),

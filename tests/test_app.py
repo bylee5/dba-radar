@@ -70,6 +70,18 @@ class DemoAppTest(unittest.TestCase):
         self.assertNotIn("DMS", nav)
         self.assertNotIn("DTS", nav)
 
+    def test_load_balancer_naming(self):
+        _, body = self.get("/")
+        nav = text(re.findall(r"<nav>(.*?)</nav>", body, re.S)[0])
+        self.assertIn("로드밸런서", nav)
+        self.assertNotIn("ELB", nav)
+        _, body = self.get("/elb")
+        self.assertRegex(body, r'<h1><span class="term[^"]*" title="AWS: ELB[^"]*">로드밸런서</span>')
+        _, body = self.get("/inventory?cols=network")
+        head = text(body.split('id="inv"')[1].split("</thead>")[0])
+        self.assertIn("로드밸런서", head)
+        self.assertNotIn("ELB", head)
+
     def test_replication_shows_both_and_filters(self):
         _, body = self.get("/replication")
         sects = [text(x) for x in re.findall(r'<h2 class="sect">(.*?)</h2>', body, re.S)]

@@ -68,7 +68,7 @@
     <th class="pin">DB 식별자</th><th>계정 · 리전</th><th>유형</th><th>상태</th><th>엔진</th><th>{{ term('spec') }}</th>
     {% if HV %}{% if not N %}<th>IP</th>{% endif %}<th title="서버 설치형 DB 의 운영체제&#10;VM: VMware Tools 가 알려 주는 게스트 OS&#10;ECS: 인스턴스 OS 이름&#10;EC2: 플랫폼">게스트 OS</th>{% endif %}
     {% if B %}<th>스토리지</th><th>포트</th><th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th><th>{{ term('db_log', '로그 내보내기') }}</th><th>{{ term('encrypted') }}</th><th class="num">{{ term('backup_days') }}</th>{% endif %}
-    {% if N %}<th>{{ term('endpoint') }}</th><th>IP</th>{% if not B %}<th>포트</th>{% endif %}<th>{{ term('vpc') }}</th>{% if not B %}<th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th>{% endif %}<th>ELB</th><th>{{ term('ha') }}</th>{% endif %}
+    {% if N %}<th>{{ term('endpoint') }}</th><th>IP</th>{% if not B %}<th>포트</th>{% endif %}<th>{{ term('vpc') }}</th>{% if not B %}<th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th>{% endif %}<th>{{ term('lb') }}</th><th>{{ term('ha') }}</th>{% endif %}
     {% if C %}<th>{{ term('cpu_mem') }}</th>{% if not N %}<th>{{ term('ha') }}</th>{% endif %}<th>{{ term('param_group') }}</th><th>{{ term('option_group') }}</th><th>{{ term('deletion_protection') }}</th><th>{{ term('commit') }}</th><th>마스터 사용자</th><th>{{ term('maint_window') ~ ' (KST)' }}</th>{% endif %}
     {% if S %}<th>스토리지 유형</th><th class="num">할당(GiB)</th><th class="num">IOPS</th><th class="num">처리량(MiB/s)</th>
     <th>자동 조정</th><th class="num">최대 임계값(GiB)</th>{% if not B %}<th>{{ term('encrypted') }}</th>{% endif %}{% endif %}

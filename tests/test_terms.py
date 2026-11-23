@@ -32,6 +32,10 @@ class TermTest(unittest.TestCase):
         self.assertIn("알리바바: IP 화이트리스트", title)
         self.assertEqual(terms.term_text("acl"), "접근 허용 규칙")
 
+    def test_load_balancer(self):
+        self.assertEqual(terms.term_text("lb"), "로드밸런서")
+        self.assertIn("AWS: ELB", terms.term_title("lb"))
+
     def test_every_term_has_text_and_cloud_names(self):
         for key, (text, per_cloud) in terms.TERMS.items():
             self.assertTrue(text, key)

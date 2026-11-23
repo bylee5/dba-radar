@@ -1,4 +1,4 @@
-"""AWS 전용 화면: 내부 도메인 · S3 · Lambda · ELB · 이벤트 · DB 로그(CloudWatch)."""
+"""AWS 전용 화면: 내부 도메인 · S3 · Lambda · 로드밸런서(ELB) · 이벤트 · DB 로그(CloudWatch)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

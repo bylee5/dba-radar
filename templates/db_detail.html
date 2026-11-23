@@ -235,7 +235,7 @@
 {% else %}<p class="warn-text">연결된 로그 그룹이 없습니다.</p>{% endif %}
 {% endif %}
 
-<h2 id="sec-elb">로드밸런서 (ELB) <span class="muted small">{{ d.elb|length }}</span></h2>
+<h2 id="sec-elb">{{ term('lb') }} <span class="muted small">{{ d.elb|length }}</span></h2>
 {% if d.elb %}
 <div class="scroll">
 <table class="grid small">
