@@ -443,3 +443,7 @@ table.policy select, table.policy input[type=time] { font-size: var(--fs-sm); }
 details.inline { display: inline-block; }
 details.inline > summary { cursor: pointer; list-style: none; }
 details.inline ul { margin: 4px 0 0 14px; padding: 0; }
+
+td.server-mute { min-width: 260px; }
+td.server-mute select.srv { max-width: 220px; }
+.chip { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px; margin: 1px 2px; font-size: var(--fs-sm); }

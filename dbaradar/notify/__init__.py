@@ -164,6 +164,61 @@ class Notifier:
         r.store.unmute(key)
         return True
 
+    def mute_server(self, route: str, pid: str, server: str, hours, label: str = "", by: str = "") -> int:
+        """'알림 × 서버' 음소거 — route 가 '*' 이면 모든 경로. 반환: 적용한 경로 수."""
+        targets = self.all_routes if route == "*" else [r for r in self.all_routes if r.name == route]
+        key = DedupStore.server_key(pid, server)
+        for r in targets:
+            r.store.mute(key, hours, label, by, self.clock())
+        return len(targets)
+
+    def unmute_server(self, route: str, pid: str, server: str) -> int:
+        targets = self.all_routes if route == "*" else [r for r in self.all_routes if r.name == route]
+        for r in targets:
+            r.store.unmute(DedupStore.server_key(pid, server))
+        return len(targets)
+
+    def server_mutes(self, pid: str) -> list[dict]:
+        """이 알림에서 음소거한 서버 (경로 중 하나라도) — [{server, label, until, routes}]."""
+        out: dict = {}
+        prefix = pid + "@"
+        for r in self.all_routes:
+            for m in r.store.mutes(self.clock()):
+                if m["key"].startswith(prefix):
+                    s = m["key"][len(prefix):]
+                    e = out.setdefault(s, {"server": s, "label": m.get("title") or s, "until": m["until"], "routes": []})
+                    e["routes"].append(r.name)
+        return sorted(out.values(), key=lambda x: x["label"])
+
+    def alert_name(self, pid: str) -> str:
+        kind, _, ident = pid.partition(":")
+        if kind == "rule":
+            return next((r.get("name") or ident for r in self.rules if r.get("id") == ident), ident)
+        return config_mod.EVENT_TEXT.get(ident, ident).split(" (")[0]
+
+    def server_options(self, pid: str, snap: dict) -> list[tuple[str, str]]:
+        """이 알림을 서버별로 음소거할 때 고를 수 있는 서버 (DB · 복제 작업 · 계정)."""
+        kind, _, ident = pid.partition(":")
+        dbs = snap.get("dbs") or []
+        if kind == "rule":
+            rule = next((r for r in self.rules if r.get("id") == ident), None)
+            if not rule:
+                return []
+            return [(d["key"], f'{d.get("label") or d["id"]} ({d["account"]})')
+                    for d in metrics_mod.targets(dbs) if metrics_mod.applies({**rule, "enabled": True}, d)]
+        if ident in ("checks", "changes"):
+            return [(d["key"], f'{d.get("label") or d["id"]} ({d["kind"]} · {d["account"]})')
+                    for d in dbs if d.get("role") == "cluster" or not d.get("cluster_id")]
+        if ident == "replication":
+            out = [(f'dms:{t["account"]}:{t["region"]}:{t["id"]}', f'DMS {t["id"]} ({t["account"]})')
+                   for t in snap.get("dms") or [] if t.get("kind") in ("task", "serverless")]
+            out += [(f'dts:{j["account"]}:{j["region"]}:{j["id"]}', f'DTS {j.get("name") or j["id"]} ({j["account"]})')
+                    for j in snap.get("dts") or []]
+            return out
+        if ident == "collect_errors":
+            return [(f"acct:{a}", f"계정 {a}") for a in sorted({d["account"] for d in dbs} | {e["account"] for e in snap.get("errors") or []})]
+        return []
+
     def mute_route(self, route: str, hours, by: str = "") -> bool:
         r = self.route(route)
         if not r:
@@ -221,10 +276,12 @@ class Notifier:
             else:
                 row["state"] = "problem" if items else "ok"
             rows.append(row)
-        for row in rows:  # 심각도별 건수 · 음소거 중인 건수 (경로 하나라도)
+        for row in rows:  # 심각도별 건수 · 음소거 중인 건수 (경로 하나라도) · 서버별 음소거
             row["by_sev"] = {s: sum(1 for a in row["items"] if a.get("severity") == s) for s in ("bad", "warn", "info")}
-            keys = {a["key"] for a in row["items"]}
-            row["muted"] = sum(1 for k in keys if any(r.store.muted(k) for r in self.all_routes))
+            for a in row["items"]:
+                a["muted"] = any(r.store.muted(a["key"], self.clock(), a) for r in self.all_routes)
+            row["muted"] = sum(1 for a in row["items"] if a["muted"])
+            row["server_mutes"] = self.server_mutes(row["pid"])
         return rows
 
     def preview(self, snap: dict, history=None) -> list[dict]:

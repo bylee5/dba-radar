@@ -64,6 +64,7 @@ def change_alerts(rows: list[dict], fields_skip=CHANGE_FIELD_SKIP) -> list[dict]
             "title": f'[{c.get("type_label") or c["rtype"]}] {c["name"]} {"변경" if c["change"] == "modified" else what}',
             "text": f'{c["account"]} · {c["region"]}' + (f" · {what}" if c["change"] == "modified" else ""),
             "path": db_path(c["key"]) if is_db and c["change"] != "deleted" else "/changes",
+            "server": c["key"], "server_label": c["name"],
         })
     return out
 
@@ -87,6 +88,7 @@ def replication_alerts(snap: dict, delay_warn_ms: int = 60_000) -> list[dict]:
             "title": f'[DMS] 복제 작업 {t["id"]} {t.get("status") or ""}'.strip() + (f" · 테이블 오류 {errored}" if errored else ""),
             "text": f'{t["account"]} · {t["region"]}' + (f' · {t.get("migration_type")}' if t.get("migration_type") else ""),
             "detail": detail[:1500], "path": "/replication?src=dms",
+            "server": f'dms:{t["account"]}:{t["region"]}:{t["id"]}', "server_label": f'DMS {t["id"]}',
         })
     for j in snap.get("dts") or []:
         st = j.get("status_norm") or ""
@@ -104,6 +106,7 @@ def replication_alerts(snap: dict, delay_warn_ms: int = 60_000) -> list[dict]:
             "severity": sev, "account": j["account"], "title": f"[DTS] 복제 작업 {name} {head}",
             "text": f'{j["account"]} · {j["region"]}' + (f' · {j.get("job_type")}' if j.get("job_type") else ""),
             "detail": (f'오류: {j["error"]}' if j.get("error") else "")[:1500], "path": "/replication?src=dts",
+            "server": f'dts:{j["account"]}:{j["region"]}:{j["id"]}', "server_label": f"DTS {name}",
         })
     return out
 
@@ -116,6 +119,7 @@ def check_alerts(snap: dict, settings: dict) -> list[dict]:
             "key": f'chk|{c["db_key"]}|{c["check"]}', "state": "on", "event": "checks", "severity": sev,
             "account": c["account"], "title": f'[점검] {c["db_label"]} — {c["check"]}',
             "text": f'{c["account"]} · {c["region"]} · {c["detail"]}'[:300], "path": db_path(c["db_key"]),
+            "server": c["db_key"], "server_label": c["db_label"],
         })
     return out
 
@@ -145,7 +149,7 @@ def collect_error_alerts(snap: dict) -> list[dict]:
             "key": f"err|{acct}|{ds}", "state": kind, "event": "collect_errors", "severity": sev, "account": acct,
             "title": f"[조회 실패] {acct} · {ds} — {kind}",
             "text": f'{len(regs)}개 리전 ({", ".join(regs[:5])}{" …" if len(regs) > 5 else ""}) · {g["sample"][:200]}',
-            "path": "/",
+            "path": "/", "server": f"acct:{acct}", "server_label": f"계정 {acct}",
         })
     return out
 

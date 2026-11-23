@@ -40,7 +40,8 @@
   <h2 id="status">알림별 상태 · 정책 <span class="muted small">상태는 지금 수집 결과(지표는 마지막 점검) 기준 · 정책을 비워 두면 아래 '공통' 설정을 따름</span></h2>
   <div class="scroll">
   <table class="grid small policy">
-    <thead><tr><th>알림</th><th>상태</th><th>받는 경로</th><th>반복 주기</th><th>해소 알림</th><th>조용한 시간</th></tr></thead>
+    <thead><tr><th>알림</th><th>상태</th><th>받는 경로</th><th>반복 주기</th><th>해소 알림</th><th>조용한 시간</th>
+      <th title="이 알림만 특정 서버(DB · 복제 작업 · 계정)에 대해 보내지 않음 — 모든 경로에 적용">서버별 음소거</th></tr></thead>
     <tbody>
     {% for row in status_rows %}
     {% set f = row.pid|replace(':', '-') %}{% set ov = pol_over(row.pid) %}
@@ -51,7 +52,9 @@
       <td class="nowrap">
         {% if row.state == 'ok' %}<span class="badge ok">✓ 정상</span>
         {% elif row.state == 'problem' %}<details class="inline"><summary><span class="badge bad">● 문제 {{ row.count }}건</span><span class="muted small"> {% for s, t in (('bad', '심각'), ('warn', '주의'), ('info', '정보')) if row.by_sev[s] %}{{ t }} {{ row.by_sev[s] }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% if row.muted %} <span class="muted">(음소거 {{ row.muted }})</span>{% endif %}</summary>
-          <ul class="small">{% for a in row['items'][:30] %}<li>{{ SEV_ICON.get(a.severity) }} {% if a.path %}<a href="{{ a.path }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</li>{% endfor %}
+          <ul class="small">{% for a in row['items'][:30] %}<li>{{ SEV_ICON.get(a.severity) }} {% if a.path %}<a href="{{ a.path }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}
+            {% if a.muted %}<span class="warn-text">🔇</span>{% elif editable and a.server and n.all_routes %}<button class="btn ghost small" name="ms_item" value="{{ row.pid }}@@{{ a.server }}"
+              formaction="{{ url_for('notify_settings_mute_server') }}" title="오른쪽 '서버별 음소거' 에서 고른 기간 동안 이 서버만 음소거">이 서버 음소거</button>{% endif %}</li>{% endfor %}
           {% if row['items']|length > 30 %}<li class="muted">… 외 {{ row['items']|length - 30 }}건</li>{% endif %}</ul></details>
         {% elif row.state == 'info' %}<span class="badge info">{{ row.note }}</span>
         {% elif row.state == 'pending' %}<span class="badge warn" title="{{ row.note }}">⌛ 점검 전</span>
@@ -67,6 +70,14 @@
           <option value="none" {{ 'selected' if qmode == 'none' }}>항상 보냄 (조용한 시간 없음)</option>
           <option value="custom" {{ 'selected' if qmode == 'custom' }}>직접 지정</option></select>
         <input type="time" name="p_{{ f }}_qs" value="{{ qs_ if qmode == 'custom' }}"> ~ <input type="time" name="p_{{ f }}_qe" value="{{ qe_ if qmode == 'custom' }}"></td>
+      <td class="server-mute">
+        {% for m in row.server_mutes %}<div class="chip">🔇 {{ m.label }} <span class="muted">· {{ until_text(m.until) }}</span>
+          {% if editable %}<button class="btn ghost small" name="ums" value="{{ row.pid }}@@{{ m.server }}" formaction="{{ url_for('notify_settings_unmute_server') }}">해제</button>{% endif %}</div>{% endfor %}
+        {% if editable and n.all_routes %}{% set opts = server_opts(row.pid) %}
+        {% if opts %}<select name="ms_{{ f }}_server" class="srv"><option value="">서버 선택…</option>{% for k, l in opts %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select>
+        <select name="ms_{{ f }}_hours">{% for v, t in mute_choices %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+        <button class="btn ghost small" name="ms_pid" value="{{ row.pid }}" formaction="{{ url_for('notify_settings_mute_server') }}">음소거</button>{% else %}<span class="muted small">대상 서버 없음</span>{% endif %}{% endif %}
+      </td>
     </tr>
     {% endfor %}
     </tbody>

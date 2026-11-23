@@ -322,12 +322,25 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
   [평균 기간 + 5분] 구간의 **오류 로그**(MySQL/MariaDB error, PostgreSQL ERROR · FATAL)와 **슬로 쿼리**(쿼리 시간 긴 순, PostgreSQL duration,
   DocDB profiler)를 각각 최대 N줄 붙입니다. Aurora · DocDB 멤버는 클러스터 로그 그룹에서 자기 인스턴스 스트림만 읽습니다.
   슬로 쿼리 SQL 의 문자열 · 숫자 값은 기본으로 가리고(`'?'` · `N`), 접속자 IP · 계정 줄(`# User@Host`)은 보내지 않습니다.
-  로그를 CloudWatch Logs 로 내보내지 않는 DB 는 "로그 그룹 없음" 으로 안내합니다.
+  로그를 CloudWatch Logs 로 내보내지 않는 DB 는 "로그 그룹 없음" 으로 안내합니다. 엔진마다 읽는 로그는 다음과 같습니다.
+
+  | 엔진 | 오류 로그 (읽는 줄) | 슬로 쿼리 |
+  |---|---|---|
+  | MySQL · MariaDB · Aurora MySQL | `error` ([ERROR] · [Warning], [Note] 제외) | `slowquery` (Query_time 긴 순) |
+  | PostgreSQL · Aurora PostgreSQL | `postgresql` (ERROR · FATAL · PANIC) | 같은 로그의 `duration` 줄 (`log_min_duration_statement` 필요) |
+  | Oracle | `alert` (ORA- · TNS- · Errors in file, 여러 줄 이어 붙임) | 내보내지 않음 |
+  | SQL Server | `error` (Error: · Severity:) | 내보내지 않음 |
+  | DocumentDB | – | `profiler` (JSON, millis 긴 순, 필터 값 가림) |
+  | EC2 설치형 | 이름에 `error` · `.err` 가 들어간 로그 그룹 | 이름에 `slow` 가 들어간 로그 그룹 |
+
+  읽지 않는 로그: general · audit · listener · agent · rds-events · trace (양이 많거나 오류 로그가 아님). 한 번에 최대 200건까지 읽습니다.
 - 메모리 사용률은 인스턴스 사양(메모리)으로, 디스크 사용률은 RDS 할당 스토리지로 계산합니다 (Aurora · DocDB 공유 스토리지 제외). EC2 메모리는 CloudWatch Agent 가 있을 때만.
 - 알리바바 · VM 은 아직 지표를 수집하지 않습니다. 화면의 [지금 점검] 으로 바로 확인할 수 있습니다 (기준을 새로 넘은 항목은 실제로 보냄).
 
 **알림별 상태 · 정책** — 화면 맨 위 표에서 알림(DB 변경 · 데이터 복제 · 점검 · 조회 실패 · 각 지표 규칙)마다
-- 상태: `✓ 정상` · `● 문제 N건`(누르면 대상 목록) · `○ 꺼짐` · `⌛ 점검 전` (지표는 마지막 점검 기준). 대시보드에도 **알림 상태** 카드
+- 상태: `✓ 정상` · `● 문제 N건`(심각도별, 누르면 대상 목록) · `○ 꺼짐` · `⌛ 점검 전` (지표는 마지막 점검 기준). 대시보드에도 **알림 상태** 카드
+- **서버별 음소거**: 한 알림을 특정 서버(DB · 복제 작업 · 계정)에 대해서만 1시간 ~ 무기한 음소거 (모든 경로에 적용).
+  지금 문제가 없는 서버도 미리 고를 수 있고, 문제 목록의 [이 서버 음소거] 로도 됩니다. 예: 'CPU 80% 이상' 을 배치 서버 하나만 1주일 음소거
 - 정책: **반복 주기 · 해소 알림 · 조용한 시간**을 알림마다 따로 (비우면 공통 설정). 예: 데이터 복제는 1시간 반복 · 항상 보냄,
   권장사항 점검은 1주일 반복 · 해소 안 보냄. 바꾸면 이미 기록된 알림에도 바로 적용됩니다.
   (`config.yaml`: `notify.event_policies.<종류>` · `notify.rules[].repeat_hours / resolved / quiet_hours`)
@@ -440,4 +453,5 @@ python -m unittest tests.test_vmware -v           # 파일 하나만
 | `test_notify_metrics.py` | 지표 임계값(값 계산 · 대상 · 가짜 CloudWatch 평가 · 비용), 음소거(기간 · 무기한 · 경로 전체), 판정 범위 분리, 오류 내용 · 채널, 반복 주기 · 점검 주기 · 규칙 입력 검증, 지표 판정 흐름(기준점 · 반복 · 해소), 화면 음소거 |
 | `test_notify_logs.py` | 지표 규칙 기본 꺼짐(조회 안 함), 슬로 쿼리 요약 · 쿼리 값 가리기 · IP 줄 제외, PostgreSQL duration, Aurora 멤버 스트림, 시간대, 보낼 때만 조회 · 경로 여러 개여도 한 번 조회, 로그 그룹 없음 · 조회 실패 |
 | `test_notify_policy.py` | 알림별 반복 주기 · 해소 · 조용한 시간(보류 · 기록 유지 · 변경 이력 보존 · 항상 보냄), 지표 규칙별 정책, 알림 상태(정상 · 문제 · 꺼짐 · 점검 전), 정책 입력 검증, 상태 표 · 대시보드 카드 |
+| `test_notify_server_mute.py` | 알림 × 서버 음소거(그 알림 · 그 서버만, 해소 포함, 모든 경로), 알림마다 서버 식별, 고를 수 있는 서버 목록, 상태 표의 음소거 표시, 화면 음소거 · 해제 |
 | `test_structure.py` | 모든 모듈 import, 예전 모듈 제거 확인, 수집기 · 데이터셋 · 화면 라우트 연결 |

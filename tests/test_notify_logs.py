@@ -87,7 +87,7 @@ class FetchContextTest(unittest.TestCase):
         groups = [lg("/aws/rds/instance/a/error", "error"), lg("/aws/rds/instance/a/slowquery", "slowquery"),
                   lg("/aws/rds/instance/a/general", "general")]                            # general 은 보지 않음
         slow = [ev(MYSQL_SLOW.replace("12.5", str(t))) for t in (2.0, 30.0, 5.0, 1.0)]
-        fake = FakeLogs({("/aws/rds/instance/a/error", logs_attach.ERROR_PATTERN):
+        fake = FakeLogs({("/aws/rds/instance/a/error", logs_attach.MYSQL_ERR):
                          [ev(f"2026-11-23T02:5{i}:00Z 9 [ERROR] [MY-0] Aborted connection {i}") for i in range(4)],
                          ("/aws/rds/instance/a/slowquery", ""): slow})
         ctx = logs_attach.fetch_context(None, "r", groups, 10, {"lines": 2, "mask": True}, fake, NOW)
@@ -103,9 +103,9 @@ class FetchContextTest(unittest.TestCase):
 
     def test_postgres_and_failures(self):
         groups = [lg("/aws/rds/instance/p/postgresql", "postgresql"), lg("/aws/rds/instance/x/error", "error")]
-        fake = FakeLogs({("/aws/rds/instance/p/postgresql", logs_attach.ERROR_PATTERN): [ev("ERROR: deadlock detected")],
+        fake = FakeLogs({("/aws/rds/instance/p/postgresql", logs_attach.PG_ERR): [ev("ERROR: deadlock detected")],
                          ("/aws/rds/instance/p/postgresql", "duration"): [ev("LOG: duration: 2000 ms statement: SELECT 1")],
-                         ("/aws/rds/instance/x/error", logs_attach.ERROR_PATTERN): RuntimeError("AccessDenied")})
+                         ("/aws/rds/instance/x/error", logs_attach.MYSQL_ERR): RuntimeError("AccessDenied")})
         ctx = logs_attach.fetch_context(None, "r", groups, 5, {"lines": 5, "mask": True}, fake, NOW)
         self.assertEqual((ctx["errors_total"], ctx["slow_total"]), (1, 1))
         self.assertEqual(ctx["failed"], ["/aws/rds/instance/x/error: RuntimeError"])
@@ -130,7 +130,7 @@ class NotifierLogsTest(unittest.TestCase):
         self.sent = []
         self.now = [1_000_000.0]
         self.a = rds("a", log_groups=[lg("/aws/rds/instance/a/error", "error"), lg("/aws/rds/instance/a/slowquery", "slowquery")])
-        self.fake = FakeLogs({("/aws/rds/instance/a/error", logs_attach.ERROR_PATTERN): [ev("[ERROR] Too many connections")],
+        self.fake = FakeLogs({("/aws/rds/instance/a/error", logs_attach.MYSQL_ERR): [ev("[ERROR] Too many connections")],
                               ("/aws/rds/instance/a/slowquery", ""): [ev(MYSQL_SLOW)]})
         self.cw = FakeCW({("CPUUtilization", "a"): 50})
 
@@ -183,3 +183,66 @@ class NotifierLogsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- 엔진별 로그 (실제 계정에서 본 형식)
+class EngineProfilesTest(unittest.TestCase):
+    ORACLE = ("2026-11-21T23:09:18.566885+09:00\nErrors in file /rdsdbdata/log/diag/rdbms/orcl_a/ORCL/trace/ORCL_j002.trc:\n"
+              "ORA-12012: error on auto execute of job \"SYS\".\"X\"\nORA-38153: Software edition is incompatible")
+    DOCDB = ('{"op":"query","ns":"shop.orders","command":{"find":"orders","filter":{"email":"kim@example.com","amt":{"$gt":1000}}},'
+             '"millis":2345,"docsExamined":500000}')
+
+    def test_kind_by_log_type(self):
+        k = lambda t: logs_attach._kind({"name": f"/aws/rds/instance/x/{t}", "log_type": t})  # noqa: E731
+        self.assertEqual([k(t) for t in ("error", "slowquery", "postgresql", "alert", "profiler")],
+                         ["error", "slow", "error", "error", "slow"])
+        for t in ("general", "audit", "listener", "agent", "rds-events"):
+            self.assertIsNone(k(t), t)                                                  # 읽지 않는 로그
+        self.assertEqual(logs_attach._kind({"name": "/ec2/db/prod-legacy-mysql01/mysql-slow"}), "slow")
+        self.assertEqual(logs_attach._kind({"name": "/ec2/db/prod-legacy-mysql01/mysqld.err"}), "error")
+
+    def test_error_filter_by_engine(self):
+        p = logs_attach.error_pattern
+        self.assertEqual(p({"name": "g", "log_type": "error"}, "mysql"), logs_attach.MYSQL_ERR)
+        self.assertEqual(p({"name": "g", "log_type": "error"}, "aurora-mysql"), logs_attach.MYSQL_ERR)
+        self.assertEqual(p({"name": "g", "log_type": "error"}, "sqlserver-se"), logs_attach.MSSQL_ERR)
+        self.assertEqual(p({"name": "g", "log_type": "postgresql"}, "postgres"), logs_attach.PG_ERR)
+        self.assertEqual(p({"name": "g", "log_type": "alert"}, "oracle-se2"), logs_attach.ORACLE_ERR)
+        self.assertNotIn("Note", logs_attach.MYSQL_ERR)                                 # MySQL [Note] 제외
+
+    def test_oracle_alert_multiline(self):
+        fake = FakeLogs({("/aws/rds/instance/o/alert", logs_attach.ORACLE_ERR): [ev(self.ORACLE)]})
+        ctx = logs_attach.fetch_context(None, "r", [lg("/aws/rds/instance/o/alert", "alert")], 10, {}, fake, NOW, engine="oracle-se2")
+        self.assertEqual(ctx["errors_total"], 1)
+        self.assertIn("Errors in file", ctx["errors"][0])                              # 시각만 있는 첫 줄은 건너뜀
+        self.assertIn("ORA-12012", ctx["errors"][0])
+        self.assertIn("슬로 쿼리 로그를 CloudWatch 로 내보내지 않음", logs_attach.format_detail(ctx))
+
+    def test_sqlserver(self):
+        line = "2026-11-20 05:31:55.65 Logon       Error: 18456, Severity: 14, State: 38."
+        fake = FakeLogs({("/aws/rds/instance/s/error", logs_attach.MSSQL_ERR): [ev(line)]})
+        ctx = logs_attach.fetch_context(None, "r", [lg("/aws/rds/instance/s/error", "error"), lg("/aws/rds/instance/s/agent", "agent")],
+                                        10, {}, fake, NOW, engine="sqlserver-se")
+        self.assertEqual((ctx["errors_total"], [c[0] for c in fake.calls]), (1, ["/aws/rds/instance/s/error"]))  # agent 는 안 읽음
+        self.assertIn("Error: 18456", ctx["errors"][0])
+
+    def test_docdb_profiler_json(self):
+        secs, line = logs_attach.summarize_slow(self.DOCDB, mask=True)
+        self.assertAlmostEqual(secs, 2.345)
+        self.assertIn("docs 500,000", line)
+        self.assertIn("query shop.orders", line)
+        self.assertNotIn("kim@example.com", line)
+        self.assertIn('"$gt": "N"', line)                                               # 연산자는 남기고 값만 가림
+        fake = FakeLogs({("/aws/docdb/c1/profiler", ""): [ev(self.DOCDB)]})
+        ctx = logs_attach.fetch_context(None, "r", [lg("/aws/docdb/c1/profiler", "profiler"), lg("/aws/docdb/c1/audit", "audit")],
+                                        10, {}, fake, NOW, engine="docdb")
+        self.assertEqual((ctx["slow_total"], len(fake.calls)), (1, 1))
+
+    def test_postgres_slow_hint(self):
+        ctx = logs_attach.fetch_context(None, "r", [lg("/aws/rds/instance/p/postgresql", "postgresql")], 10, {}, FakeLogs({}),
+                                        NOW, engine="postgres")
+        self.assertIn("log_min_duration_statement", logs_attach.format_detail(ctx))
+
+    def test_mysql_without_slow_export(self):
+        ctx = logs_attach.fetch_context(None, "r", [lg("/aws/rds/instance/m/error", "error")], 10, {}, FakeLogs({}), NOW, engine="mysql")
+        self.assertIn("슬로 쿼리 로그 내보내기 꺼짐", logs_attach.format_detail(ctx))

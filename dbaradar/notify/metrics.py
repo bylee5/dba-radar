@@ -215,7 +215,7 @@ def evaluate(rules: list[dict], dbs: list[dict], get_acct, now: datetime | None 
                 "text": f'{d["account"]} · {d["region"]} · {d["kind"]} · 최근 {minutes}분 평균 {spec["name"]} '
                         f'{fmt(v, spec["unit"])} (기준 {r.get("op", ">=")} {fmt(float(r["threshold"]), spec["unit"])})',
                 "path": "/db?key=" + _quote(d["key"]), "value": round(v, 2), "db_key": d["key"], "minutes": minutes,
-                "policy": f'rule:{r["id"]}',
+                "policy": f'rule:{r["id"]}', "server": d["key"], "server_label": d.get("label") or d["id"],
             })
     return alerts, errors
 

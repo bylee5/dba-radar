@@ -66,6 +66,7 @@ def notify_settings(errors=None, form_conf=None, flash=None):
                 intervals=notify_config.METRIC_INTERVALS, windows=notify_config.METRIC_WINDOWS, log_lines=notify_config.LOG_LINES, repeat_choices=REPEAT_CHOICES,
                 mute_choices=MUTE_CHOICES, forever=FOREVER, metric_plan=metric_plan, now_ts=n.clock(),
                 status_rows=status_rows, pol_over=lambda pid: notify_policy.overrides(conf, pid),
+                server_opts=lambda pid: n.server_options(pid, snap),
                 flash=flash or request.args.get("ok", ""), preview=preview, editable=_editable(),
                 csrf=form_token(PURPOSE), events=notify_config.EVENT_TEXT, severities=notify_config.SEVERITY_TEXT,
                 meta=notify_config.meta(n.data_dir), basic_auth=bool(os.environ.get("DBARADAR_BASIC_AUTH")),
@@ -136,6 +137,37 @@ def notify_settings_unmute():
     _check_post()
     ok = n.unmute(request.form.get("route", ""), request.form.get("key", ""))
     return redirect(url_for("notify_settings", ok=("음소거를 해제했습니다." if ok else "해제하지 못했습니다.")))
+
+
+@app.post("/settings/notify/mute-server")
+def notify_settings_mute_server():
+    """알림 하나를 서버별로 음소거 (모든 경로). 상태 표의 [음소거] · 문제 목록의 [이 서버 음소거]."""
+    n = _notifier()
+    _check_post()
+    item = request.form.get("ms_item", "")
+    if item:
+        pid, _, server = item.partition("@@")
+    else:
+        pid = request.form.get("ms_pid", "")
+        server = request.form.get(f"ms_{notify_policy.form_id(pid)}_server", "")
+    if not pid or not server:
+        return redirect(url_for("notify_settings", ok="음소거할 서버를 고르세요.") + "#status")
+    hours = _hours(request.form.get(f"ms_{notify_policy.form_id(pid)}_hours") or request.form.get("hours"))
+    label = dict(n.server_options(pid, svc().snapshot())).get(server, server)
+    cnt = n.mute_server("*", pid, server, hours, label, _who())
+    name = n.alert_name(pid)
+    msg = (f"'{name}' 알림을 {label} 에 대해 {dict(MUTE_CHOICES).get(hours, '')} 동안 음소거했습니다 (경로 {cnt}개)."
+           if cnt else "알림 경로가 없습니다. 먼저 경로를 저장하세요.")
+    return redirect(url_for("notify_settings", ok=msg) + "#status")
+
+
+@app.post("/settings/notify/unmute-server")
+def notify_settings_unmute_server():
+    n = _notifier()
+    _check_post()
+    pid, _, server = request.form.get("ums", "").partition("@@")
+    n.unmute_server("*", pid, server)
+    return redirect(url_for("notify_settings", ok="서버 음소거를 해제했습니다.") + "#status")
 
 
 @app.post("/settings/notify/mute-route")
