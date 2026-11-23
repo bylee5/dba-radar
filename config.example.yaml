@@ -125,8 +125,9 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
 #   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
 #   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
 #   metric_interval_minutes: 10   # 지표 임계값 점검 주기 (분, CloudWatch 비용은 주기에 비례)
-#   rules:                        # 지표 임계값 규칙 (생략하면 기본: CPU 80% · 메모리 90% · 디스크 80%/90%)
-#     - {id: cpu80, name: "CPU 80% 이상", metric: cpu, op: ">=", threshold: 80, minutes: 10, severity: warn}
+#   metric_logs: {enabled: true, lines: 5, mask: true}   # 지표 알림에 그 시간대 오류 로그 · 슬로 쿼리 첨부 (mask: 쿼리 값 가리기)
+#   rules:                        # 지표 임계값 규칙 (생략하면 기본 규칙 — 모두 꺼짐, 화면에서 필요한 것만 켬)
+#     - {id: cpu80, name: "CPU 80% 이상", metric: cpu, op: ">=", threshold: 80, minutes: 10, severity: warn, enabled: true}
 #     - {id: disk90, name: "디스크 90%", metric: disk_used, op: ">=", threshold: 90, minutes: 10, kinds: [RDS], severity: bad}
 #     # metric: cpu | mem_used | mem_free | disk_used | iops | net | conn | replica_lag
 #   # web_edit: false             # 사이트 [알림 설정] 화면에서 바꾸지 못하게 (보기만)

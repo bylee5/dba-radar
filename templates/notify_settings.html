@@ -51,11 +51,17 @@
   </table>
 
   <h2>지표 임계값 규칙 <span class="muted small">CloudWatch · AWS 관리형 DB 인스턴스와 EC2 설치형 DB (알리바바 · VM 은 아직 미지원)</span></h2>
+  <p class="muted small">규칙은 <b>기본으로 모두 꺼져</b> 있습니다. 필요한 규칙만 '사용' 을 켜세요 — 켜진 규칙과 점검 주기만큼 CloudWatch 비용이 듭니다.</p>
   <table class="form-grid small">
     <tr><th>점검 주기</th><td><select name="metric_interval_minutes">{% for v in intervals %}<option value="{{ v }}" {{ 'selected' if conf.metric_interval_minutes|int == v }}>{{ v }}분마다</option>{% endfor %}</select>
       {% if metric_plan %}<span class="muted">현재 규칙 기준 대상 DB {{ metric_plan.dbs }}개 · 1회 조회 지표 {{ metric_plan.queries }}개 ·
         CloudWatch 예상 비용 <b>월 약 ${{ '%.2f'|format(metric_plan.monthly_usd) }}</b> (GetMetricData 1,000개당 $0.01, 주기가 짧을수록 늘어남)
         {% if not metric_plan.active %}· <span class="warn-text">지금은 꺼짐</span> (켜진 규칙과 '지표 임계값' 을 받는 경로가 있어야 점검){% endif %}</span>{% endif %}</td></tr>
+    <tr><th>로그 첨부</th><td>
+      <label><input type="checkbox" name="metric_logs_enabled" value="1" {{ 'checked' if n.metric_logs.enabled }}> 지표 알림에 그 시간대의 오류 로그 · 슬로 쿼리를 함께 보냄</label>
+      · 각각 최대 <select name="metric_logs_lines">{% for v in log_lines %}<option value="{{ v }}" {{ 'selected' if n.metric_logs.lines|int == v }}>{{ v }}줄</option>{% endfor %}</select>
+      · <label title="슬로 쿼리 SQL 의 문자열 · 숫자 값을 ? / N 으로 바꿔 보냄 (개인정보 보호)"><input type="checkbox" name="metric_logs_mask" value="1" {{ 'checked' if n.metric_logs.mask }}> 쿼리 값 가리기</label>
+      <br><span class="muted">CloudWatch Logs 로 내보낸 로그만 (RDS · Aurora error/slowquery, PostgreSQL, DocDB profiler, EC2 의 error·slow 로그 그룹). 알림을 실제로 보낼 때만 조회합니다.</span></td></tr>
     {% set ms = n.metric_status %}
     <tr><th>마지막 점검</th><td class="muted">{% if ms.at %}{{ ms.at|dt_epoch }} · 기준 초과 {{ (ms.alerts or [])|length }}건 · {{ ms.seconds }}초 소요
       {% if ms.errors %}<span class="bad-text" title="{{ ms.errors|join('\n') }}">· 조회 오류 {{ ms.errors|length }}건</span>{% endif %}

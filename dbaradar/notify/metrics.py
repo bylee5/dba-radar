@@ -3,6 +3,8 @@
 규칙 = {"id", "name", "metric", "op": ">=" | "<=", "threshold", "minutes": 평균 낼 기간, "kinds": [대상 유형],
         "accounts": [계정 패턴], "severity": warn | bad, "enabled"}
 점검 주기(metric_interval_minutes)마다 대상 DB 의 최근 N분 평균을 읽어 기준을 넘으면 알림 (종류 'metrics').
+기본 규칙은 모두 꺼져 있다 (켜진 규칙 · '지표 임계값' 을 받는 경로가 없으면 CloudWatch 를 조회하지 않음).
+알림을 보낼 때 그 시간대의 오류 로그 · 슬로 쿼리를 함께 붙인다 (logs_attach.py).
 
 대상: AWS 관리형 DB 인스턴스(RDS · Aurora 멤버 · DocumentDB · Neptune)와 EC2 설치형 DB.
   알리바바 · VM 은 아직 지표를 수집하지 않는다.
@@ -39,15 +41,16 @@ METRICS = {
 }
 TARGET_KINDS = ("RDS", "Aurora", "DocDB", "Neptune", "EC2")
 
+# 기본 규칙은 모두 꺼짐 — 비용(CloudWatch GetMetricData)을 고려해 필요한 규칙만 화면에서 켠다
 DEFAULT_RULES = [
     {"id": "cpu80", "name": "CPU 80% 이상", "metric": "cpu", "op": ">=", "threshold": 80, "minutes": 10,
-     "kinds": list(TARGET_KINDS), "accounts": ["*"], "severity": "warn", "enabled": True},
+     "kinds": list(TARGET_KINDS), "accounts": ["*"], "severity": "warn", "enabled": False},
     {"id": "mem90", "name": "메모리 부족 (사용률 90% 이상)", "metric": "mem_used", "op": ">=", "threshold": 90, "minutes": 10,
-     "kinds": list(TARGET_KINDS), "accounts": ["*"], "severity": "warn", "enabled": True},
+     "kinds": list(TARGET_KINDS), "accounts": ["*"], "severity": "warn", "enabled": False},
     {"id": "disk80", "name": "디스크 80% 이상", "metric": "disk_used", "op": ">=", "threshold": 80, "minutes": 10,
-     "kinds": ["RDS"], "accounts": ["*"], "severity": "warn", "enabled": True},
+     "kinds": ["RDS"], "accounts": ["*"], "severity": "warn", "enabled": False},
     {"id": "disk90", "name": "디스크 90% 이상", "metric": "disk_used", "op": ">=", "threshold": 90, "minutes": 10,
-     "kinds": ["RDS"], "accounts": ["*"], "severity": "bad", "enabled": True},
+     "kinds": ["RDS"], "accounts": ["*"], "severity": "bad", "enabled": False},
     {"id": "iops", "name": "IOPS 3000 이상", "metric": "iops", "op": ">=", "threshold": 3000, "minutes": 10,
      "kinds": list(TARGET_KINDS), "accounts": ["*"], "severity": "warn", "enabled": False},
     {"id": "net", "name": "네트워크 100MB/s 이상", "metric": "net", "op": ">=", "threshold": 100, "minutes": 10,
@@ -211,7 +214,7 @@ def evaluate(rules: list[dict], dbs: list[dict], get_acct, now: datetime | None 
                 "title": f'[지표] {d.get("label") or d["id"]} — {r.get("name") or spec["name"]}',
                 "text": f'{d["account"]} · {d["region"]} · {d["kind"]} · 최근 {minutes}분 평균 {spec["name"]} '
                         f'{fmt(v, spec["unit"])} (기준 {r.get("op", ">=")} {fmt(float(r["threshold"]), spec["unit"])})',
-                "path": "/db?key=" + _quote(d["key"]), "value": round(v, 2),
+                "path": "/db?key=" + _quote(d["key"]), "value": round(v, 2), "db_key": d["key"], "minutes": minutes,
             })
     return alerts, errors
 

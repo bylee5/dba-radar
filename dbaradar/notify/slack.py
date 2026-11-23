@@ -36,7 +36,7 @@ def build_message(site: str, alerts: list[dict], resolved: list[dict], base_url:
     lines = []
     for a in items[:max_items]:
         tag = WHY.get(a.get("why", ""), "")
-        detail = "".join(f"\n> {_esc(x)}" for x in (a.get("detail") or "").splitlines()[:12] if x.strip())
+        detail = "".join(f"\n> {_esc(x)}" for x in (a.get("detail") or "").splitlines()[:30] if x.strip())
         lines.append(f'{ICON.get(a["severity"], "•")} *{_link(base_url, a.get("path", "/"), a["title"])}*'
                      + (f"  _({tag})_" if tag else "") + (f'\n      {_esc(a["text"])}' if a.get("text") else "") + detail)
     for g in resolved[:max(0, max_items - len(lines))]:

@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 
 from . import alerts as alerts_mod
 from . import config as config_mod
+from . import logs_attach
 from . import metrics as metrics_mod
 from . import slack
 from .dedup import DedupStore, in_quiet
@@ -90,8 +91,10 @@ class Route:
 
 
 class Notifier:
-    def __init__(self, settings: dict, data_dir: str = "data", site_name: str | None = None, sender=None, clock=time.time):
+    def __init__(self, settings: dict, data_dir: str = "data", site_name: str | None = None, sender=None, clock=time.time,
+                 log_fetch=None):
         self.data_dir = data_dir
+        self._log_fetch = log_fetch  # 테스트용 (기본: dbaradar.aws.fetch_log_events)
         self.config_notify = settings.get("notify") or {}
         self.site = site_name or settings.get("site_name") or "DBA Radar"
         self.tz = float(settings.get("display_utc_offset_hours", 9))
@@ -114,6 +117,7 @@ class Notifier:
         rules = conf.get("rules")
         self.rules = [dict(r) for r in (metrics_mod.DEFAULT_RULES if rules is None else rules)]
         self.metric_interval = max(1, int(conf.get("metric_interval_minutes") or 10))
+        self.metric_logs = logs_attach.conf_of(conf)
 
     def reconfigure(self, conf: dict, by: str = ""):
         """사이트에서 저장: 파일에 기록하고 즉시 반영 (반복 방지 기록 · 음소거는 경로 이름별로 유지)."""
@@ -236,6 +240,25 @@ class Notifier:
         return self._deliver(r, all_alerts, set(events), now, now_dt, max_id)
 
     # ------------------------------------------------------------------ 지표 판정
+    def _log_enricher(self, snap: dict, get_acct, now_dt):
+        """보낼 지표 알림에 그 시간대 로그를 붙이는 함수 (같은 알림은 경로가 여러 개여도 한 번만 조회)."""
+        if not self.metric_logs.get("enabled"):
+            return None
+        fetch = self._log_fetch
+        if fetch is None:
+            from ..aws import fetch_log_events as fetch
+        cache: dict = {}
+
+        def enrich(alerts: list[dict]):
+            todo = [a for a in alerts if a.get("event") == "metrics" and a["key"] not in cache]
+            logs_attach.attach(todo, snap, get_acct, self.metric_logs, fetch, now_dt, tz_hours=self.tz)
+            for a in todo:
+                cache[a["key"]] = a.get("detail", "")
+            for a in alerts:
+                if a.get("event") == "metrics" and cache.get(a["key"]):
+                    a["detail"] = cache[a["key"]]
+        return enrich
+
     def run_metrics(self, snap: dict, get_acct, now_dt: datetime | None = None) -> list[dict]:
         """지표 임계값 점검 한 번. get_acct(계정 이름) → AWS 세션."""
         if not self.metrics_enabled:
@@ -246,6 +269,7 @@ class Notifier:
         self.metric_status = {"at": self.clock(), "alerts": alerts, "errors": errors, "seconds": round(time.time() - t, 1),
                               **self.metric_plan(snap.get("dbs") or [])}
         results = []
+        enrich = self._log_enricher(snap, get_acct, now_dt)
         with self._lock:
             for r in self.routes:
                 if "metrics" not in r.events:
@@ -259,7 +283,7 @@ class Notifier:
                         results.append({"route": r.name, "baseline": len(mine), "sent": 0,
                                         "error": self._send(r, self._with_channel(r, msg))})
                         continue
-                    results.append(self._deliver(r, mine, {"metrics"}, self.clock(), now_dt))
+                    results.append(self._deliver(r, mine, {"metrics"}, self.clock(), now_dt, enrich=enrich))
                 except Exception as e:  # noqa: BLE001
                     r.status = {"at": self.clock(), "error": f"{type(e).__name__}: {e}"[:200]}
                     results.append({"route": r.name, "error": r.status["error"]})
@@ -279,7 +303,7 @@ class Notifier:
         threading.Thread(target=loop, name="notify-metrics", daemon=True).start()
 
     # ------------------------------------------------------------------ 보내기
-    def _deliver(self, r: Route, alerts: list[dict], events: set, now: float, now_dt, max_id=None) -> dict:
+    def _deliver(self, r: Route, alerts: list[dict], events: set, now: float, now_dt, max_id=None, enrich=None) -> dict:
         if in_quiet(r.quiet_hours, self.tz, now_dt):
             return {"route": r.name, "skipped": "quiet_hours", "sent": 0}
         if r.store.route_muted(now):  # 경로 음소거: 보내지 않고 기록도 하지 않음 (끝난 뒤 계속되는 문제는 알림)
@@ -290,6 +314,8 @@ class Notifier:
                 r.store.set_meta("last_change_id", max_id)
             r.store.commit(alerts, [], [], now, events)
             return {"route": r.name, "sent": 0, "resolved": 0}
+        if enrich:
+            enrich(send[:r.max_items])  # 실제로 보낼 알림에만 로그 첨부
         payload = slack.build_message(self.site, send, gone, self.base_url, r.max_items, r.channel)
         err = self._send(r, payload)
         if err:  # 보내지 못하면 기록하지 않음 → 다음 판정 때 다시 시도

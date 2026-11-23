@@ -24,6 +24,7 @@ EVENT_TEXT = {"changes": "DB 변경 (신규 · 삭제 · 중요 설정)", "repli
               "metrics": "지표 임계값 (CPU · 메모리 · 디스크 · IOPS · 네트워크)"}
 METRIC_INTERVALS = [1, 5, 10, 15, 30, 60]       # 지표 점검 주기 (분)
 METRIC_WINDOWS = [5, 10, 15, 30, 60]            # 평균 낼 기간 (분)
+LOG_LINES = [3, 5, 10, 20]                       # 지표 알림에 붙일 로그 줄 수 (오류 · 슬로 쿼리 각각)
 RULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
 CHANNEL_RE = re.compile(r"^[#@]?[a-z0-9_.\-]{1,80}$", re.I)
 SEVERITY_TEXT = {"info": "정보 이상 (전부)", "warn": "주의 이상", "bad": "심각만"}
@@ -190,8 +191,18 @@ def from_form(form) -> tuple[dict, list[str]]:
         rules.append({"id": rid, "name": name or f'{METRICS[metric]["name"]} {op} {thr}', "metric": metric, "op": op,
                       "threshold": threshold, "minutes": minutes, "kinds": kinds, "accounts": accounts,
                       "severity": sev, "enabled": bool(form.get(p + "enabled"))})
+    try:
+        log_lines = int(get("metric_logs_lines", "5"))
+        if log_lines not in LOG_LINES:
+            raise ValueError
+    except ValueError:
+        errors.append("첨부할 로그 줄 수는 목록에서 고르세요.")
+        log_lines = 5
+    metric_logs = {"enabled": bool(form.get("metric_logs_enabled")), "lines": log_lines,
+                   "mask": bool(form.get("metric_logs_mask"))}
     conf = {"base_url": base_url, "repeat_hours": repeat, "resolved": bool(form.get("resolved")), "quiet_hours": quiet,
-            "max_items": max_items, "metric_interval_minutes": interval, "slack": routes, "rules": rules}
+            "max_items": max_items, "metric_interval_minutes": interval, "slack": routes, "rules": rules,
+            "metric_logs": metric_logs}
     return conf, errors
 
 
