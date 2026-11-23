@@ -429,3 +429,7 @@ form.settings input:not([type=checkbox]), form.settings select {
 }
 form.settings input:focus, form.settings select:focus { outline: 1px solid var(--accent); }
 form.settings input[type=time] { color-scheme: dark; }
+form.inline-form { display: inline-flex; gap: 4px; align-items: center; margin: 2px 0; }
+form.inline-form select { background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
+pre.detail { margin: 4px 0 0; padding: 4px 8px; border-left: 3px solid var(--bad); background: var(--head); white-space: pre-wrap;
+  font-size: var(--fs-mono-sm); max-height: 12em; overflow: auto; }

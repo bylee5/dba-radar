@@ -29,14 +29,16 @@ def _link(base_url: str, path: str, text: str) -> str:
     return f"<{base_url.rstrip('/')}{path}|{_esc(text)}>"
 
 
-def build_message(site: str, alerts: list[dict], resolved: list[dict], base_url: str = "", max_items: int = 20) -> dict:
+def build_message(site: str, alerts: list[dict], resolved: list[dict], base_url: str = "", max_items: int = 20,
+                  channel: str = "") -> dict:
     order = {"bad": 0, "warn": 1, "info": 2}
     items = sorted(alerts, key=lambda a: (order.get(a["severity"], 9), a["event"], a["title"]))
     lines = []
     for a in items[:max_items]:
         tag = WHY.get(a.get("why", ""), "")
+        detail = "".join(f"\n> {_esc(x)}" for x in (a.get("detail") or "").splitlines()[:12] if x.strip())
         lines.append(f'{ICON.get(a["severity"], "•")} *{_link(base_url, a.get("path", "/"), a["title"])}*'
-                     + (f"  _({tag})_" if tag else "") + (f'\n      {_esc(a["text"])}' if a.get("text") else ""))
+                     + (f"  _({tag})_" if tag else "") + (f'\n      {_esc(a["text"])}' if a.get("text") else "") + detail)
     for g in resolved[:max(0, max_items - len(lines))]:
         lines.append(f'{ICON["resolved"]} ~{_esc(g["title"])}~  _(해소)_')
     more = len(items) + len(resolved) - len(lines)
@@ -55,7 +57,10 @@ def build_message(site: str, alerts: list[dict], resolved: list[dict], base_url:
         chunk += line + "\n"
     if chunk:
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": chunk}})
-    return {"text": text[:3000], "blocks": blocks[:50]}
+    msg = {"text": text[:3000], "blocks": blocks[:50]}
+    if channel:
+        msg["channel"] = channel  # 웹훅에 따라 무시될 수 있음 (Slack 앱 웹훅은 만든 채널로 고정)
+    return msg
 
 
 def send(webhook_url: str, payload: dict, timeout: float = 10, retries: int = 1, sleep=time.sleep):

@@ -8,6 +8,7 @@
   replication     데이터 복제 작업 오류 · 중지 · 테이블 오류 · 지연 (DMS · DTS)
   checks          권장사항 점검 중 심각도 '높음' (퍼블릭 · 미암호화 · 화이트리스트 전체 허용 …)
   collect_errors  계정 · 데이터셋 조회 실패 (권한 만료 · 자격증명 오류 등)
+  metrics         지표 임계값 (CPU · 메모리 · 디스크 · IOPS · 네트워크 …) — notify/metrics.py, 별도 점검 주기
 """
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from urllib.parse import quote
 from ..checks import run_checks
 from ..terms import status_level
 
-EVENTS = ("changes", "replication", "checks", "collect_errors")
+EVENTS = ("changes", "replication", "checks", "collect_errors", "metrics")
+MAIN_EVENTS = ("changes", "replication", "checks", "collect_errors")  # 수집 후 판정
 SEVERITY_RANK = {"info": 0, "warn": 1, "bad": 2}
 
 # 변경 이력 항목 → 심각도. 여기에 없는 항목은 info
@@ -75,14 +77,16 @@ def replication_alerts(snap: dict, delay_warn_ms: int = 60_000) -> list[dict]:
         errored = int(t.get("tables_errored") or 0)
         if lv != "bad" and not errored:
             continue
-        reason = (t.get("last_failure") or t.get("stop_reason") or "").strip()
+        failure = (t.get("last_failure") or "").strip()
+        stop = (t.get("stop_reason") or "").strip()
         state = f'{t.get("status")}|tbl_err={errored}'
+        detail = "\n".join(x for x in (f"마지막 오류: {failure}" if failure else "", f"중지 사유: {stop}" if stop else "") if x)
         out.append({
             "key": f'dms|{t["account"]}|{t["region"]}|{t["id"]}', "state": state, "event": "replication",
             "severity": "bad", "account": t["account"],
             "title": f'[DMS] 복제 작업 {t["id"]} {t.get("status") or ""}'.strip() + (f" · 테이블 오류 {errored}" if errored else ""),
-            "text": f'{t["account"]} · {t["region"]}' + (f" · {reason[:200]}" if reason else ""),
-            "path": "/replication?src=dms",
+            "text": f'{t["account"]} · {t["region"]}' + (f' · {t.get("migration_type")}' if t.get("migration_type") else ""),
+            "detail": detail[:1500], "path": "/replication?src=dms",
         })
     for j in snap.get("dts") or []:
         st = j.get("status_norm") or ""
@@ -98,8 +102,8 @@ def replication_alerts(snap: dict, delay_warn_ms: int = 60_000) -> list[dict]:
         out.append({
             "key": f'dts|{j["account"]}|{j["region"]}|{j["id"]}', "state": state, "event": "replication",
             "severity": sev, "account": j["account"], "title": f"[DTS] 복제 작업 {name} {head}",
-            "text": f'{j["account"]} · {j["region"]}' + (f' · {j["error"][:200]}' if j.get("error") else ""),
-            "path": "/replication?src=dts",
+            "text": f'{j["account"]} · {j["region"]}' + (f' · {j.get("job_type")}' if j.get("job_type") else ""),
+            "detail": (f'오류: {j["error"]}' if j.get("error") else "")[:1500], "path": "/replication?src=dts",
         })
     return out
 
@@ -147,7 +151,7 @@ def collect_error_alerts(snap: dict) -> list[dict]:
 
 
 def build(snap: dict, settings: dict, new_changes: list[dict], events=EVENTS) -> list[dict]:
-    """설정에서 켠 종류만 모아 반환. changes 는 새 이력 행, 나머지는 현재 상태(진행 중인 문제)."""
+    """설정에서 켠 종류만 모아 반환. changes 는 새 이력 행, 나머지는 현재 상태(진행 중인 문제). metrics 는 따로 (metrics.py)."""
     out: list[dict] = []
     if "changes" in events:
         out += change_alerts(new_changes)

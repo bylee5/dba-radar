@@ -70,6 +70,8 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
         core.NOTIFIER = Notifier(cfg, "data", cfg.get("site_name"))
         core.SERVICE.after_refresh.append(
             lambda: core.NOTIFIER.enabled and core.NOTIFIER.run(core.SERVICE.snapshot(), core.SERVICE.history))
+        # 지표 임계값: 수집과 별도로 점검 주기마다 (CloudWatch)
+        core.NOTIFIER.start_metric_loop(lambda: core.SERVICE.snapshot(), lambda name: core.SERVICE._acct(name))
     core.SERVICE.start_collector(interval)
     return app
 

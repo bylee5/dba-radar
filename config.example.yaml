@@ -124,11 +124,17 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
 #   resolved: true                # 문제가 사라지면 '해소' 를 한 번 알림
 #   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
 #   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
+#   metric_interval_minutes: 10   # 지표 임계값 점검 주기 (분, CloudWatch 비용은 주기에 비례)
+#   rules:                        # 지표 임계값 규칙 (생략하면 기본: CPU 80% · 메모리 90% · 디스크 80%/90%)
+#     - {id: cpu80, name: "CPU 80% 이상", metric: cpu, op: ">=", threshold: 80, minutes: 10, severity: warn}
+#     - {id: disk90, name: "디스크 90%", metric: disk_used, op: ">=", threshold: 90, minutes: 10, kinds: [RDS], severity: bad}
+#     # metric: cpu | mem_used | mem_free | disk_used | iops | net | conn | replica_lag
 #   # web_edit: false             # 사이트 [알림 설정] 화면에서 바꾸지 못하게 (보기만)
 #   slack:
 #     - name: dba                 # 경로 이름 (반복 방지 기록: data/notify-dba.json)
 #       webhook_env: SLACK_WEBHOOK_URL       # 웹훅 주소가 든 환경변수 이름 — 주소는 여기 적지 않음
-#       events: [changes, replication, checks, collect_errors]
+#       channel: "#dba-alert"     # (선택) 예전 방식 웹훅만 — Slack 앱 웹훅은 만든 채널로 고정
+#       events: [changes, replication, checks, collect_errors, metrics]
 #       min_severity: warn        # info | warn | bad
 #       accounts: ["*"]           # 계정 이름 패턴 (예: ["prod-*"])
 #     # - name: prod-oncall       # 운영 계정의 심각한 것만 다른 채널로

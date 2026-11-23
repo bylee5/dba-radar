@@ -12,15 +12,23 @@ import re
 from datetime import datetime, timezone
 
 from .alerts import EVENTS, SEVERITY_RANK
+from .dedup import REPEAT_CHOICES
+from .metrics import DEFAULT_RULES, METRICS, TARGET_KINDS
 
 SETTINGS_FILE = "notify-settings.json"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-EVENT_TEXT = {"changes": "DB 변경 (신규 · 삭제 · 중요 설정)", "replication": "데이터 복제 오류 · 중지 · 지연",
-              "checks": "권장사항 점검", "collect_errors": "조회 실패 (권한 · 자격증명)"}
+EVENT_TEXT = {"changes": "DB 변경 (신규 · 삭제 · 중요 설정)", "replication": "데이터 복제 오류 · 중지 · 지연 (오류 내용 포함)",
+              "checks": "권장사항 점검", "collect_errors": "조회 실패 (권한 · 자격증명)",
+              "metrics": "지표 임계값 (CPU · 메모리 · 디스크 · IOPS · 네트워크)"}
+METRIC_INTERVALS = [1, 5, 10, 15, 30, 60]       # 지표 점검 주기 (분)
+METRIC_WINDOWS = [5, 10, 15, 30, 60]            # 평균 낼 기간 (분)
+RULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
+CHANNEL_RE = re.compile(r"^[#@]?[a-z0-9_.\-]{1,80}$", re.I)
 SEVERITY_TEXT = {"info": "정보 이상 (전부)", "warn": "주의 이상", "bad": "심각만"}
-DEFAULTS = {"base_url": "", "repeat_hours": 24, "resolved": True, "quiet_hours": "", "max_items": 20, "slack": []}
+DEFAULTS = {"base_url": "", "repeat_hours": 24, "resolved": True, "quiet_hours": "", "max_items": 20, "slack": [],
+            "metric_interval_minutes": 10}
 
 
 def settings_path(data_dir: str) -> str:
@@ -79,11 +87,18 @@ def from_form(form) -> tuple[dict, list[str]]:
         errors.append("사이트 주소는 http:// 또는 https:// 로 시작해야 합니다.")
     try:
         repeat = float(get("repeat_hours", "24"))
-        if not 0 <= repeat <= 24 * 30:
+        if repeat not in [c for c, _ in REPEAT_CHOICES]:
             raise ValueError
     except ValueError:
-        errors.append("반복 주기는 0 ~ 720 시간 사이 숫자여야 합니다 (0 = 다시 보내지 않음).")
+        errors.append("반복 주기는 목록에서 고르세요.")
         repeat = 24
+    try:
+        interval = int(get("metric_interval_minutes", "10"))
+        if interval not in METRIC_INTERVALS:
+            raise ValueError
+    except ValueError:
+        errors.append("지표 점검 주기는 목록에서 고르세요.")
+        interval = 10
     try:
         max_items = int(get("max_items", "20"))
         if not 1 <= max_items <= 50:
@@ -107,6 +122,7 @@ def from_form(form) -> tuple[dict, list[str]]:
         if form.get(p + "delete") or not name:
             continue
         env = get(p + "webhook_env", "SLACK_WEBHOOK_URL")
+        channel = get(p + "channel")
         events = [e for e in EVENTS if form.get(p + "ev_" + e)]
         sev = get(p + "min_severity", "warn")
         accounts = [a.strip() for a in get(p + "accounts", "*").replace("\n", ",").split(",") if a.strip()] or ["*"]
@@ -123,10 +139,62 @@ def from_form(form) -> tuple[dict, list[str]]:
             errors.append(f"{label}: 환경변수 이름은 영문 · 숫자 · _ 만 (예: SLACK_WEBHOOK_URL).")
         if not events:
             errors.append(f"{label}: 알릴 종류를 하나 이상 고르세요.")
+        if channel and not CHANNEL_RE.match(channel):
+            errors.append(f"{label}: 채널은 #채널이름 형식 (영문 소문자 · 숫자 · - _ .).")
         if sev not in SEVERITY_RANK:
             errors.append(f"{label}: 심각도 값이 올바르지 않습니다.")
-        routes.append({"name": name, "webhook_env": env, "events": events, "min_severity": sev, "accounts": accounts,
-                       "enabled": bool(form.get(p + "enabled"))})
+        routes.append({"name": name, "webhook_env": env, "channel": channel, "events": events, "min_severity": sev,
+                       "accounts": accounts, "enabled": bool(form.get(p + "enabled"))})
+
+    rules, rule_ids = [], set()
+    ridx = sorted({int(m.group(1)) for k in form.keys() if (m := re.match(r"^m(\d+)_metric$", k))})
+    for i in ridx:
+        p = f"m{i}_"
+        metric = get(p + "metric")
+        name = get(p + "name")
+        thr = get(p + "threshold")
+        if form.get(p + "delete") or (not name and not thr):
+            continue
+        rid = get(p + "id") or re.sub(r"[^A-Za-z0-9_-]", "", f"{metric}{thr}")[:30] or f"r{i}"
+        while rid in rule_ids:
+            rid = (rid + "x")[:30]
+        label = f"규칙 '{name or rid}'"
+        if metric not in METRICS:
+            errors.append(f"{label}: 지표를 고르세요.")
+            continue
+        try:
+            threshold = float(thr)
+            if threshold < 0 or (METRICS[metric]["unit"] == "%" and threshold > 100):
+                raise ValueError
+        except ValueError:
+            errors.append(f"{label}: 임계값은 0 이상 숫자 (% 지표는 100 이하).")
+            threshold = 0
+        try:
+            minutes = int(get(p + "minutes", "10"))
+            if minutes not in METRIC_WINDOWS:
+                raise ValueError
+        except ValueError:
+            errors.append(f"{label}: 평균 기간은 목록에서 고르세요.")
+            minutes = 10
+        op = get(p + "op", METRICS[metric]["op"])
+        if op not in (">=", "<="):
+            errors.append(f"{label}: 조건이 올바르지 않습니다.")
+        kinds = [k for k in TARGET_KINDS if form.get(p + "kind_" + k)] or list(TARGET_KINDS)
+        sev = get(p + "severity", "warn")
+        if sev not in ("info", "warn", "bad"):
+            errors.append(f"{label}: 심각도 값이 올바르지 않습니다.")
+        if not RULE_ID_RE.match(rid):
+            errors.append(f"{label}: 규칙 ID 는 영문 · 숫자 · - _ 만.")
+        rule_ids.add(rid)
+        accounts = [a.strip() for a in get(p + "accounts", "*").split(",") if a.strip()] or ["*"]
+        rules.append({"id": rid, "name": name or f'{METRICS[metric]["name"]} {op} {thr}', "metric": metric, "op": op,
+                      "threshold": threshold, "minutes": minutes, "kinds": kinds, "accounts": accounts,
+                      "severity": sev, "enabled": bool(form.get(p + "enabled"))})
     conf = {"base_url": base_url, "repeat_hours": repeat, "resolved": bool(form.get("resolved")), "quiet_hours": quiet,
-            "max_items": max_items, "slack": routes}
+            "max_items": max_items, "metric_interval_minutes": interval, "slack": routes, "rules": rules}
     return conf, errors
+
+
+def rules_of(conf: dict) -> list[dict]:
+    """화면 표시용 규칙 목록 (설정에 rules 가 없으면 기본 규칙)."""
+    return conf["rules"] if conf.get("rules") is not None else [dict(r) for r in DEFAULT_RULES]

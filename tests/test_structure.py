@@ -13,7 +13,8 @@ ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/me
           "/network/upload", "/network/clear", "/network/agent/<name>", "/api/netcheck/targets",
           "/api/netcheck/results", "/versions", "/logs", "/logs/view", "/replication", "/dms", "/dts", "/dms/task",
           "/dms/instance", "/api/dms-metrics", "/api/dms-log-errors", "/refresh", "/settings/notify",
-          "/settings/notify/test", "/settings/notify/reset", "/settings/notify/revert"}
+          "/settings/notify/test", "/settings/notify/reset", "/settings/notify/revert", "/settings/notify/mute",
+          "/settings/notify/unmute", "/settings/notify/mute-route", "/settings/notify/check-metrics"}
 
 
 class StructureTest(unittest.TestCase):

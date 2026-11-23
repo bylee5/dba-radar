@@ -7,6 +7,9 @@
   - 이전에 있던 key 가 사라짐 (문제 해소)     → resolved 설정이면 '해소' 를 한 번 보냄
   - state 가 "once" 인 알림 (변경 이력)     → 한 번만
 조용한 시간(quiet_hours)에는 보내지 않고 기록도 하지 않는다 → 조용한 시간이 끝난 뒤 첫 수집 때 보낸다.
+음소거: 알림 하나(key) 또는 경로 전체를 1시간 ~ 무기한 동안 보내지 않는다 (해소 알림도 보내지 않음).
+판정 범위(events): 수집 후 판정(변경 · 복제 · 점검 · 조회 실패)과 지표 점검은 따로 돌기 때문에,
+  한쪽 판정에서 다른 쪽 알림을 '사라짐(해소)' 으로 보지 않도록 기록을 종류(event)별로 나눠 다룬다.
 상태는 JSON 파일(data/notify-<이름>.json)에 저장한다 (재시작해도 유지).
 """
 from __future__ import annotations
@@ -18,6 +21,11 @@ import time
 from datetime import datetime, timedelta, timezone
 
 ONCE_TTL = 7 * 86400  # 한 번만 보내는 알림(변경 이력) 기록 보관 기간
+FOREVER = "forever"
+# 반복 주기 · 음소거 기간 선택지 (시간)
+REPEAT_CHOICES = [(0, "한 번만 (다시 안 보냄)"), (0.25, "15분"), (0.5, "30분"), (1, "1시간"), (3, "3시간"), (6, "6시간"),
+                  (12, "12시간"), (24, "1일"), (72, "3일"), (168, "1주일")]
+MUTE_CHOICES = [(1, "1시간"), (6, "6시간"), (24, "1일"), (168, "1주일"), (720, "1달 (30일)"), (FOREVER, "무기한 (해제할 때까지)")]
 
 
 class DedupStore:
@@ -34,7 +42,7 @@ class DedupStore:
                 return d
         except (OSError, ValueError):
             pass
-        return {"alerts": {}, "meta": {}}
+        return {"alerts": {}, "meta": {}, "mutes": {}}
 
     @property
     def initialized(self) -> bool:
@@ -53,13 +61,64 @@ class DedupStore:
     def set_meta(self, k, v):
         self.data.setdefault("meta", {})[k] = v
 
-    def plan(self, alerts: list[dict], repeat_hours: float, resolved: bool, now: float | None = None):
-        """(보낼 알림, 해소된 알림) — 아직 기록하지 않음 (보내기에 성공한 뒤 commit)."""
+    # ------------------------------------------------------------------ 음소거
+    @staticmethod
+    def _until(hours, now: float):
+        return FOREVER if hours == FOREVER else now + float(hours) * 3600
+
+    @staticmethod
+    def _active(until, now: float) -> bool:
+        return until == FOREVER or (isinstance(until, (int, float)) and until > now)
+
+    def mute(self, key: str, hours, title: str = "", by: str = "", now: float | None = None):
+        now = time.time() if now is None else now
+        with self._lock:
+            self.data.setdefault("mutes", {})[key] = {"until": self._until(hours, now), "title": title, "at": now, "by": by}
+            self.save()
+
+    def unmute(self, key: str):
+        with self._lock:
+            self.data.setdefault("mutes", {}).pop(key, None)
+            self.save()
+
+    def mute_route(self, hours, by: str = "", now: float | None = None):
+        now = time.time() if now is None else now
+        self.set_meta("route_mute", {"until": self._until(hours, now), "at": now, "by": by})
+        self.save()
+
+    def unmute_route(self):
+        self.data.setdefault("meta", {}).pop("route_mute", None)
+        self.save()
+
+    def route_muted(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        m = self.meta("route_mute")
+        return bool(m) and self._active(m.get("until"), now)
+
+    def muted(self, key: str, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        m = self.data.get("mutes", {}).get(key)
+        return bool(m) and self._active(m.get("until"), now)
+
+    def mutes(self, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        return sorted(({"key": k, **v} for k, v in self.data.get("mutes", {}).items() if self._active(v.get("until"), now)),
+                      key=lambda m: m.get("at", 0), reverse=True)
+
+    # ------------------------------------------------------------------ 판정
+    def scope_ready(self, scope: str) -> bool:
+        return scope in (self.meta("scopes") or [])
+
+    def plan(self, alerts: list[dict], repeat_hours: float, resolved: bool, now: float | None = None, events=None):
+        """(보낼 알림, 해소된 알림) — 아직 기록하지 않음 (보내기에 성공한 뒤 commit).
+        events: 이번 판정의 종류 (그 종류의 기록만 '사라짐' 판단). None 이면 전체."""
         now = time.time() if now is None else now
         seen = self.data["alerts"]
         send, current = [], set()
         for a in alerts:
             current.add(a["key"])
+            if self.muted(a["key"], now):
+                continue
             prev = seen.get(a["key"])
             if prev is None:
                 send.append({**a, "why": "new"})
@@ -72,16 +131,20 @@ class DedupStore:
         gone = []
         if resolved:
             for k, prev in seen.items():
-                if k not in current and prev["state"] != "once" and not prev.get("resolved"):
+                if k not in current and prev["state"] != "once" and (events is None or prev.get("event") in events) \
+                        and not self.muted(k, now):
                     gone.append({**prev, "key": k, "why": "resolved"})
         return send, gone
 
-    def commit(self, alerts: list[dict], sent: list[dict], gone: list[dict], now: float | None = None):
+    def commit(self, alerts: list[dict], sent: list[dict], gone: list[dict], now: float | None = None, events=None):
         """보낸 알림 기록 + 현재 없는 알림 정리. alerts 는 이번에 계산한 전체 (보내지 않은 것 포함)."""
         now = time.time() if now is None else now
         with self._lock:
             seen = self.data["alerts"]
             current = {a["key"] for a in alerts}
+            mutes = self.data.setdefault("mutes", {})
+            for k in [k for k, v in mutes.items() if not self._active(v.get("until"), now)]:
+                mutes.pop(k)  # 끝난 음소거 정리
             for a in sent:
                 prev = seen.get(a["key"], {})
                 seen[a["key"]] = {"state": a["state"], "first": prev.get("first", now) if a.get("why") != "changed" else now,
@@ -96,18 +159,22 @@ class DedupStore:
                 if v["state"] == "once":
                     if now - v["last_sent"] > ONCE_TTL:
                         seen.pop(k)
-                elif k not in current:
+                elif k not in current and (events is None or v.get("event") in events):
                     seen.pop(k)
             self.save()
 
-    def baseline(self, alerts: list[dict], now: float | None = None):
-        """처음 켰을 때: 지금 있는 문제를 '이미 알림' 으로 기록 (켜자마자 수십 건이 쏟아지지 않도록)."""
+    def baseline(self, alerts: list[dict], now: float | None = None, scope: str = "main"):
+        """처음 켰을 때(범위별): 지금 있는 문제를 '이미 알림' 으로 기록 (켜자마자 수십 건이 쏟아지지 않도록)."""
         now = time.time() if now is None else now
         for a in alerts:
             self.data["alerts"][a["key"]] = {"state": a["state"], "first": now, "last_sent": now, "count": 0,
                                              "severity": a["severity"], "title": a["title"], "event": a["event"],
                                              "account": a.get("account", ""), "path": a.get("path", "/")}
-        self.set_meta("initialized", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        if scope == "main":
+            self.set_meta("initialized", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        scopes = set(self.meta("scopes") or [])
+        scopes.add(scope)
+        self.set_meta("scopes", sorted(scopes))
         self.save()
 
 

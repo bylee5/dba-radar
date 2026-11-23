@@ -36,7 +36,7 @@ class AlertsTest(unittest.TestCase):
         self.assertEqual(set(got), {"dms|prod|ap-northeast-2|t2", "dms|prod|ap-northeast-2|t3", "dts|ali|cn-shanghai|d2",
                                     "dts|ali|cn-shanghai|d3"})
         self.assertEqual(got["dts|ali|cn-shanghai|d2"]["severity"], "warn")
-        self.assertIn("Last Error ODBC", got["dms|prod|ap-northeast-2|t2"]["text"])
+        self.assertIn("마지막 오류: Last Error ODBC", got["dms|prod|ap-northeast-2|t2"]["detail"])   # 오류 내용 전체
 
     def test_change_alerts_severity_and_skip(self):
         rows = [

@@ -2,36 +2,47 @@
 {% from "_macros.html" import explain %}
 {% block title %}알림 설정{% endblock %}
 {% set SEV_ICON = {'bad': '🔴', 'warn': '🟠', 'info': '🔵'} %}
+{% set SEV_TEXT = {'bad': '심각', 'warn': '주의', 'info': '정보'} %}
+{% macro mute_form(route, key, title) -%}
+<form method="post" action="{{ url_for('notify_settings_mute') }}" class="inline-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="route" value="{{ route }}">
+  <input type="hidden" name="key" value="{{ key }}"><input type="hidden" name="title" value="{{ title }}">
+  <select name="hours" class="small">{% for v, t in mute_choices %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+  <button class="btn ghost small" title="이 알림만 정한 기간 동안 보내지 않음 (해소 알림 포함)">음소거</button>
+</form>
+{%- endmacro %}
+{% macro until_text(u) -%}{{ '무기한' if u == forever else (u|dt_epoch ~ ' 까지') }}{%- endmacro %}
 {% block content %}
 <h1>알림 설정 <span class="muted small">Slack 웹훅</span></h1>
 
 {% if flash %}<div class="at-banner small">{{ flash }}</div>{% endif %}
 {% if errors %}<div class="notice bad small"><b>저장하지 않았습니다.</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-{% if demo %}<div class="notice warn small">데모 모드에서는 Slack 으로 보내지 않습니다 (설정 화면만 확인용).</div>{% endif %}
+{% if demo %}<div class="notice warn small">데모 모드에서는 Slack 으로 보내지 않고 지표도 점검하지 않습니다 (설정 화면만 확인용).</div>{% endif %}
 {% if editable and not basic_auth %}<div class="notice warn small">Basic 인증(<code>DBARADAR_BASIC_AUTH</code>)이 꺼져 있어 이 사이트에 접속할 수 있는 누구나 알림 설정을 바꿀 수 있습니다.</div>{% endif %}
 {% if not editable %}<div class="notice small">config.yaml 의 <code>notify.web_edit: false</code> — 이 화면에서는 보기만 할 수 있습니다.</div>{% endif %}
 
 <p class="muted small">
   설정 출처: <b>{{ {'site': '이 화면에서 저장한 설정', 'config': 'config.yaml 의 notify:', 'none': '없음 (알림 꺼짐)'}[n.source] }}</b>
   {% if n.source == 'site' and meta.updated_at %} · 마지막 저장 {{ meta.updated_at|dt_epoch }}{% if meta.updated_by %} ({{ meta.updated_by }}){% endif %}{% endif %}
-  · 수집이 끝날 때마다 알릴 것을 계산합니다.
+  · 변경 · 복제 · 점검 · 조회 실패는 수집이 끝날 때마다, 지표 임계값은 점검 주기마다 판정합니다.
 </p>
 
-{% call explain('반복 방지 규칙') %}<p>
-  처음 생긴 문제는 바로 보내고, <b>같은 문제가 계속되면 반복 주기마다 한 번</b>만 다시 보냅니다 (0 이면 다시 보내지 않음).
+{% call explain('반복 방지 · 음소거 규칙') %}<p>
+  처음 생긴 문제는 바로 보내고, <b>같은 문제가 계속되면 반복 주기마다 한 번</b>만 다시 보냅니다 ('한 번만' 이면 다시 보내지 않음).
   상태가 바뀌면 (예: 복제 작업 중지 → 오류) 다시 보내고, 문제가 사라지면 '해소' 를 한 번 보냅니다. DB 변경 이력은 한 번만 보냅니다.
-  조용한 시간에는 보내지 않고 끝난 뒤 모아서 보냅니다. 보내기에 실패하면 다음 수집 때 다시 시도합니다.
-  경로를 처음 켜거나 기록을 초기화하면 그때 있는 문제는 '이미 알림' 으로 기록하고 시작 안내만 보냅니다.</p>{% endcall %}
+  <b>음소거</b>: 알림 하나 또는 경로 전체를 1시간 ~ 무기한 동안 보내지 않습니다 (해소 알림 포함). 끝난 뒤에도 문제가 계속되면 다시 알립니다.
+  조용한 시간에는 보내지 않고 끝난 뒤 모아서 보냅니다. 보내기에 실패하면 다음 판정 때 다시 시도합니다.
+  경로를 처음 켜거나 기록을 초기화하면 그때 있는 문제는 '이미 알림' 으로 기록하고 시작 안내만 보냅니다 (지표도 처음 한 번 같은 방식).</p>{% endcall %}
 
 <form method="post" action="{{ url_for('notify_settings_save') }}" class="settings">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset {{ 'disabled' if not editable }}>
-  <h2>공통 · 반복 방지</h2>
+  <h2>공통 · 반복 주기</h2>
   <table class="form-grid small">
     <tr><th>사이트 주소</th><td><input type="url" name="base_url" value="{{ conf.base_url or '' }}" placeholder="https://dbaradar.example.com" size="40">
       <span class="muted">메시지의 항목을 누르면 이 사이트의 해당 화면으로 이동 (비우면 링크 없이 글자만)</span></td></tr>
-    <tr><th>반복 주기</th><td><input type="number" name="repeat_hours" value="{{ conf.repeat_hours|int if conf.repeat_hours == conf.repeat_hours|int else conf.repeat_hours }}" min="0" max="720" step="0.5" style="width:6em"> 시간
-      <span class="muted">같은 문제가 계속될 때 다시 알리는 간격 · 0 = 다시 보내지 않음</span></td></tr>
+    <tr><th>반복 주기</th><td><select name="repeat_hours">{% for v, t in repeat_choices %}<option value="{{ v }}" {{ 'selected' if (conf.repeat_hours|float) == (v|float) }}>{{ t }}</option>{% endfor %}</select>
+      <span class="muted">같은 문제가 계속될 때 다시 알리는 간격</span></td></tr>
     <tr><th>해소 알림</th><td><label><input type="checkbox" name="resolved" value="1" {{ 'checked' if conf.resolved }}> 문제가 사라지면 '해소' 를 한 번 보냄</label></td></tr>
     <tr><th>조용한 시간</th><td><input type="time" name="quiet_start" value="{{ quiet_start }}"> ~ <input type="time" name="quiet_end" value="{{ quiet_end }}">
       <span class="muted">(선택, 표시 시간대 기준) 이 시간에는 보내지 않고 끝난 뒤 모아서 · 비우면 항상 보냄</span></td></tr>
@@ -39,19 +50,58 @@
       <span class="muted">넘으면 '외 N건' 으로 줄임</span></td></tr>
   </table>
 
-  <h2>Slack 경로 <span class="muted small">채널마다 웹훅 하나 · 보낼 종류 · 심각도 · 계정을 따로</span></h2>
-  <p class="muted small">웹훅 주소는 비밀값이라 여기에 넣지 않습니다. 서버의 환경변수에 넣고 <b>환경변수 이름</b>만 입력하세요.</p>
+  <h2>지표 임계값 규칙 <span class="muted small">CloudWatch · AWS 관리형 DB 인스턴스와 EC2 설치형 DB (알리바바 · VM 은 아직 미지원)</span></h2>
+  <table class="form-grid small">
+    <tr><th>점검 주기</th><td><select name="metric_interval_minutes">{% for v in intervals %}<option value="{{ v }}" {{ 'selected' if conf.metric_interval_minutes|int == v }}>{{ v }}분마다</option>{% endfor %}</select>
+      {% if metric_plan %}<span class="muted">현재 규칙 기준 대상 DB {{ metric_plan.dbs }}개 · 1회 조회 지표 {{ metric_plan.queries }}개 ·
+        CloudWatch 예상 비용 <b>월 약 ${{ '%.2f'|format(metric_plan.monthly_usd) }}</b> (GetMetricData 1,000개당 $0.01, 주기가 짧을수록 늘어남)
+        {% if not metric_plan.active %}· <span class="warn-text">지금은 꺼짐</span> (켜진 규칙과 '지표 임계값' 을 받는 경로가 있어야 점검){% endif %}</span>{% endif %}</td></tr>
+    {% set ms = n.metric_status %}
+    <tr><th>마지막 점검</th><td class="muted">{% if ms.at %}{{ ms.at|dt_epoch }} · 기준 초과 {{ (ms.alerts or [])|length }}건 · {{ ms.seconds }}초 소요
+      {% if ms.errors %}<span class="bad-text" title="{{ ms.errors|join('\n') }}">· 조회 오류 {{ ms.errors|length }}건</span>{% endif %}
+      {% elif ms.skipped %}{{ ms.skipped }}{% else %}아직 점검 전{% endif %}
+      {% if editable and not demo %}<button class="btn ghost small" formaction="{{ url_for('notify_settings_check_metrics') }}" title="지금 점검 — 기준을 새로 넘은 항목은 실제로 보냄">지금 점검</button>{% endif %}</td></tr>
+  </table>
   <div class="scroll">
   <table class="grid small routes">
-    <thead><tr><th>사용</th><th>이름</th><th>웹훅 환경변수</th><th>알릴 종류</th><th>심각도</th><th>계정 패턴</th><th>삭제</th><th></th></tr></thead>
+    <thead><tr><th>사용</th><th>이름</th><th>지표</th><th>조건</th><th>임계값</th><th>평균 기간</th><th>대상 유형</th><th>계정 패턴</th><th>심각도</th><th>삭제</th></tr></thead>
     <tbody>
-    {% for r in (conf.slack or []) + [{'name': '', 'webhook_env': 'SLACK_WEBHOOK_URL', 'events': events.keys()|list, 'min_severity': 'warn', 'accounts': ['*'], 'enabled': True, '_new': True}] %}
+    {% for r in rules + [{'id': '', 'name': '', 'metric': 'cpu', 'op': '>=', 'threshold': '', 'minutes': 10, 'kinds': target_kinds|list, 'accounts': ['*'], 'severity': 'warn', 'enabled': True, '_new': True}] %}
+    {% set i = loop.index0 %}
+    <tr class="{{ 'new-row' if r._new }}">
+      <td><input type="hidden" name="m{{ i }}_id" value="{{ r.id }}"><input type="checkbox" name="m{{ i }}_enabled" value="1" {{ 'checked' if r.enabled is not defined or r.enabled }}></td>
+      <td><input name="m{{ i }}_name" value="{{ r.name }}" placeholder="{{ '새 규칙 이름' if r._new }}" size="22"></td>
+      <td><select name="m{{ i }}_metric">{% for k, m in metrics_def.items() %}<option value="{{ k }}" {{ 'selected' if r.metric == k }} title="{{ m.note or '' }}">{{ m.name }} ({{ m.unit }})</option>{% endfor %}</select>
+        {% if metrics_def[r.metric].note %}<br><span class="muted">{{ metrics_def[r.metric].note }}</span>{% endif %}</td>
+      <td><select name="m{{ i }}_op"><option value=">=" {{ 'selected' if r.op == '>=' }}>이상</option><option value="<=" {{ 'selected' if r.op == '<=' }}>이하</option></select></td>
+      <td><input type="number" name="m{{ i }}_threshold" value="{{ r.threshold }}" min="0" step="any" style="width:6em"> <span class="muted">{{ metrics_def[r.metric].unit }}</span></td>
+      <td><select name="m{{ i }}_minutes">{% for w in windows %}<option value="{{ w }}" {{ 'selected' if r.minutes|int == w }}>최근 {{ w }}분</option>{% endfor %}</select></td>
+      <td class="nowrap">{% for k in target_kinds %}<label><input type="checkbox" name="m{{ i }}_kind_{{ k }}" value="1" {{ 'checked' if k in (r.kinds or target_kinds) }}> {{ k }}</label> {% endfor %}</td>
+      <td><input name="m{{ i }}_accounts" value="{{ (r.accounts or ['*'])|join(', ') }}" size="12" list="acct-list"></td>
+      <td><select name="m{{ i }}_severity">{% for k in ('warn', 'bad', 'info') %}<option value="{{ k }}" {{ 'selected' if r.severity == k }}>{{ SEV_TEXT[k] }}</option>{% endfor %}</select></td>
+      <td>{% if not r._new %}<input type="checkbox" name="m{{ i }}_delete" value="1">{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">지표 알림을 받으려면 아래 경로의 '알릴 종류' 에서 <b>지표 임계값</b> 을 고르세요. 메모리 사용률은 인스턴스 사양(메모리)을 알 때만, 디스크 사용률은 RDS 인스턴스(할당 스토리지)만 계산합니다.</p>
+
+  <h2>Slack 경로 <span class="muted small">웹훅 · 채널마다 한 줄 — 보낼 종류 · 심각도 · 계정을 따로</span></h2>
+  <p class="muted small">웹훅 주소는 비밀값이라 여기에 넣지 않습니다. 서버의 환경변수에 넣고 <b>환경변수 이름</b>만 입력하세요.
+    채널은 선택 — 예전 방식 웹훅은 지정한 채널로 보내고, Slack 앱 웹훅은 만들 때 정한 채널로만 보냅니다 (채널마다 웹훅을 따로 만들어 경로를 여러 개 두세요).</p>
+  <div class="scroll">
+  <table class="grid small routes">
+    <thead><tr><th>사용</th><th>이름</th><th>웹훅 환경변수</th><th>채널</th><th>알릴 종류</th><th>심각도</th><th>계정 패턴</th><th>삭제</th><th></th></tr></thead>
+    <tbody>
+    {% for r in (conf.slack or []) + [{'name': '', 'webhook_env': 'SLACK_WEBHOOK_URL', 'channel': '', 'events': events.keys()|list, 'min_severity': 'warn', 'accounts': ['*'], 'enabled': True, '_new': True}] %}
     {% set i = loop.index0 %}
     <tr class="{{ 'new-row' if r._new }}">
       <td><input type="checkbox" name="r{{ i }}_enabled" value="1" {{ 'checked' if r.enabled is not defined or r.enabled }} title="끄면 설정은 두고 보내기만 멈춤"></td>
       <td><input name="r{{ i }}_name" value="{{ r.name }}" placeholder="{{ '새 경로 이름 (예: dba)' if r._new }}" size="12" pattern="[A-Za-z0-9_.\-]{1,40}"></td>
       <td><input name="r{{ i }}_webhook_env" value="{{ r.webhook_env }}" size="20">
         {% if not r._new %}{% if env_set.get(r.webhook_env) %}<span class="ok-text" title="서버에 이 환경변수가 있음 (값은 표시하지 않음)">✓ 설정됨</span>{% else %}<span class="bad-text" title="서버 프로세스에 이 환경변수가 없음 — 설정 후 서버 재시작 필요">✗ 없음</span>{% endif %}{% endif %}</td>
+      <td><input name="r{{ i }}_channel" value="{{ r.channel or '' }}" placeholder="#채널 (선택)" size="12"></td>
       <td class="nowrap">{% for k, t in events.items() %}<label title="{{ t }}"><input type="checkbox" name="r{{ i }}_ev_{{ k }}" value="1" {{ 'checked' if k in (r.events or []) }}> {{ t.split(' (')[0] }}</label><br>{% endfor %}</td>
       <td><select name="r{{ i }}_min_severity">{% for k, t in severities.items() %}<option value="{{ k }}" {{ 'selected' if r.min_severity == k }}>{{ t }}</option>{% endfor %}</select></td>
       <td><input name="r{{ i }}_accounts" value="{{ (r.accounts or ['*'])|join(', ') }}" size="16" title="쉼표로 구분, * 와일드카드 (예: prod-*, ali-*)" list="acct-list"></td>
@@ -68,40 +118,72 @@
   </fieldset>
 </form>
 
-<h2>지금 수집 결과로 미리보기 <span class="muted small">보내지 않음 · 저장된 설정 기준</span></h2>
-{% for p in preview %}
+<h2>경로별 상태 · 음소거</h2>
+{% for r in n.all_routes %}
+{% set rm = r.store.meta('route_mute') %}
 <div class="preview">
-  <h3>{{ p.route }}{% if stores.get(p.route) and not stores[p.route].enabled %} <span class="muted small">(일시 중지)</span>{% endif %}</h3>
-  {% if p.error %}<p class="bad-text small">{{ p.error }}</p>
-  {% elif p.baseline %}<p class="small muted">아직 시작 전 — 다음 수집 때 현재 문제 <b>{{ p.active|length }}건</b>을 기준점으로 기록하고 시작 안내 1건만 보냅니다.</p>
-  {% else %}
-    {% if p.quiet %}<p class="small warn-text">지금은 조용한 시간이라 끝난 뒤 보냅니다.</p>{% endif %}
-    {% if p.send or p.gone %}
-    <ul class="small">{% for a in p.send %}<li>{{ SEV_ICON.get(a.severity) }} {{ a.title }} <span class="muted">{{ {'new': '새 문제', 'changed': '상태 변경', 'repeat': '반복 주기 도래'}.get(a.why, '') }}</span></li>{% endfor %}
-      {% for g in p.gone %}<li>✅ <s>{{ g.title }}</s> <span class="muted">해소</span></li>{% endfor %}</ul>
-    {% else %}<p class="small muted">보낼 알림 없음 (진행 중인 문제 {{ p.active|rejectattr('state', 'equalto', 'once')|list|length }}건은 이미 알림)</p>{% endif %}
+  <h3>{{ r.name }}{% if r.channel %} <span class="muted small">{{ r.channel }}</span>{% endif %}
+    {% if not r.enabled %}<span class="muted small">(일시 중지)</span>{% endif %}
+    {% if r.status.error %}<span class="bad-text small" title="마지막 전송 오류">· 전송 실패: {{ r.status.error }}</span>
+    {% elif r.status.ok %}<span class="ok-text small">· 마지막 전송 성공 {{ r.status.at|dt_epoch }}</span>{% endif %}</h3>
+  {% if editable %}
+  <form method="post" action="{{ url_for('notify_settings_mute_route') }}" class="inline-form small">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="route" value="{{ r.name }}">
+    {% if r.store.route_muted(now_ts) %}<span class="warn-text">🔇 경로 전체 음소거 중 — {{ until_text(rm.until) }}</span>
+      <button class="btn ghost small" name="hours" value="off">해제</button>
+    {% else %}경로 전체 음소거
+      <select name="hours" class="small">{% for v, t in mute_choices %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+      <button class="btn ghost small" title="이 경로로는 정한 기간 동안 아무것도 보내지 않음 (끝난 뒤 계속되는 문제는 알림)">음소거</button>{% endif %}
+  </form>
+  {% endif %}
+  {% set ms = r.store.mutes(now_ts) %}
+  {% if ms %}
+  <table class="grid small"><tr><th>음소거한 알림</th><th>기간</th><th>설정</th><th></th></tr>
+    {% for m in ms %}<tr><td>{{ m.title or m.key }}</td><td class="nowrap">{{ until_text(m.until) }}</td><td class="nowrap muted">{{ m.at|dt_epoch }}{% if m.by %} · {{ m.by }}{% endif %}</td>
+      <td>{% if editable %}<form method="post" action="{{ url_for('notify_settings_unmute') }}" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="route" value="{{ r.name }}"><input type="hidden" name="key" value="{{ m.key }}"><button class="btn ghost small">해제</button></form>{% endif %}</td></tr>{% endfor %}
+  </table>
   {% endif %}
 </div>
 {% else %}<p class="muted small">설정된 경로가 없습니다. 위에서 경로를 추가하고 저장하세요.</p>{% endfor %}
+
+<h2>지금 판정하면 보낼 알림 <span class="muted small">미리보기 · 보내지 않음 · 지표는 마지막 점검 결과 기준</span></h2>
+{% for p in preview %}
+<div class="preview">
+  <h3>{{ p.route }}{% if p.muted %} <span class="warn-text small">🔇 경로 음소거 중</span>{% endif %}</h3>
+  {% if p.error %}<p class="bad-text small">{{ p.error }}</p>
+  {% elif p.baseline %}<p class="small muted">아직 시작 전 — 다음 판정 때 현재 문제 <b>{{ p.active|length }}건</b>을 기준점으로 기록하고 시작 안내 1건만 보냅니다.</p>
+  {% else %}
+    {% if p.quiet %}<p class="small warn-text">지금은 조용한 시간이라 끝난 뒤 보냅니다.</p>{% endif %}
+    {% if p.send or p.gone %}
+    <table class="grid small">
+      {% for a in p.send %}<tr><td>{{ SEV_ICON.get(a.severity) }}</td><td>{{ a.title }}<br><span class="muted">{{ a.text }}</span>{% if a.detail %}<pre class="detail">{{ a.detail }}</pre>{% endif %}</td>
+        <td class="nowrap muted">{{ {'new': '새 문제', 'changed': '상태 변경', 'repeat': '반복 주기 도래'}.get(a.why, '') }}</td>
+        <td>{% if editable %}{{ mute_form(p.route, a.key, a.title) }}{% endif %}</td></tr>{% endfor %}
+      {% for g in p.gone %}<tr><td>✅</td><td><s>{{ g.title }}</s></td><td class="muted">해소</td><td></td></tr>{% endfor %}
+    </table>
+    {% else %}<p class="small muted">보낼 알림 없음 (진행 중인 문제 {{ p.active|rejectattr('state', 'equalto', 'once')|list|length }}건은 이미 알림)</p>{% endif %}
+  {% endif %}
+</div>
+{% endfor %}
 
 <h2>반복 방지 기록 <span class="muted small">이미 알린 진행 중인 문제 — 반복 주기가 지나거나 상태가 바뀌면 다시 알림</span></h2>
 {% for r in n.all_routes %}
 {% set recs = r.records() %}
 <div class="preview">
-  <h3>{{ r.name }} <span class="muted small">{{ recs|length }}건</span>
-    {% if r.status.error %}<span class="bad-text small" title="마지막 전송 오류">· 전송 실패: {{ r.status.error }}</span>
-    {% elif r.status.ok %}<span class="ok-text small">· 마지막 전송 성공</span>{% endif %}</h3>
+  <h3>{{ r.name }} <span class="muted small">{{ recs|length }}건</span></h3>
   {% if recs %}
   <table class="grid small">
-    <tr><th></th><th>알림</th><th>처음</th><th>마지막으로 보냄</th><th class="num">보낸 횟수</th></tr>
-    {% for x in recs[:100] %}
+    <tr><th></th><th>알림</th><th>처음</th><th>마지막으로 보냄</th><th class="num">보낸 횟수</th><th>음소거</th></tr>
+    {% for x in recs[:200] %}
     <tr><td>{{ SEV_ICON.get(x.severity) }}</td><td>{% if x.path %}<a href="{{ x.path }}">{{ x.title }}</a>{% else %}{{ x.title }}{% endif %}</td>
-      <td class="nowrap">{{ x.first|dt_epoch }}</td><td class="nowrap">{{ x.last_sent|dt_epoch }}</td><td class="num">{{ x.count }}</td></tr>
+      <td class="nowrap">{{ x.first|dt_epoch }}</td><td class="nowrap">{{ x.last_sent|dt_epoch }}</td><td class="num">{{ x.count }}</td>
+      <td class="nowrap">{% if x.muted %}<span class="warn-text">🔇 음소거 중</span>{% elif editable %}{{ mute_form(r.name, x.key, x.title) }}{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}<p class="muted small">기록 없음</p>{% endif %}
   {% if editable %}
-  <form method="post" action="{{ url_for('notify_settings_reset') }}" onsubmit="return confirm('{{ r.name }} 의 반복 방지 기록을 지울까요? 다음 수집 때 현재 문제를 기준점으로 다시 기록합니다.')">
+  <form method="post" action="{{ url_for('notify_settings_reset') }}" onsubmit="return confirm('{{ r.name }} 의 반복 방지 기록을 지울까요? 다음 판정 때 현재 문제를 기준점으로 다시 기록합니다 (음소거는 유지).')">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="route" value="{{ r.name }}">
     <button class="btn ghost small">기록 초기화</button>
   </form>

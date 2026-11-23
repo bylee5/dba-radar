@@ -29,7 +29,7 @@ class FromFormTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(conf["repeat_hours"], 12)
         self.assertEqual(conf["quiet_hours"], "23:00-08:00")
-        self.assertEqual(conf["slack"], [{"name": "dba", "webhook_env": "SLACK_DBA", "events": ["changes", "replication"],
+        self.assertEqual(conf["slack"], [{"name": "dba", "webhook_env": "SLACK_DBA", "channel": "", "events": ["changes", "replication"],
                                           "min_severity": "warn", "accounts": ["prod-*", "stg"], "enabled": True}])
 
     def test_rejects_webhook_url_in_env_field(self):
@@ -136,7 +136,7 @@ class SettingsPageTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.get_data(as_text=True)
         self.assertIn("반복 방지 규칙", body)
-        self.assertIn("데모 모드에서는 Slack 으로 보내지 않습니다", body)
+        self.assertIn("데모 모드에서는 Slack 으로 보내지 않고", body)
         self.assertNotIn('class="filterbar"', body)
         self.assertIn("알림 설정", self.client.get("/").get_data(as_text=True))
 
