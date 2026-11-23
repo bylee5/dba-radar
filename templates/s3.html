@@ -9,7 +9,7 @@
 {% block content %}
 {% set perm = 'S3 항목(s3:ListAllMyBuckets 등)' %}
 {% include "_denied_notice.html" %}
-<h1>S3 버킷 <span class="muted small">{{ rows|length }}개 · 전체 용량 {{ total|bytes }}</span> {{ fetched(snap, ['s3']) }}</h1>
+<h1>{{ term('bucket') }} <span class="muted small">{{ 'S3 · OSS' if has_aws and has_ali else ('OSS' if has_ali else 'S3') }} · {{ rows|length }}개 · 전체 용량 {{ total|bytes }}</span> {{ fetched(snap, ['s3', 'ali_oss']) }}</h1>
 {{ issues([
   {'lv': 'bad', 'label': '퍼블릭 가능', 'n': flags.public, 'href': '?' ~ qs(show=None if show == 'public' else 'public')},
   {'lv': 'warn', 'label': '버전 관리 꺼짐', 'n': flags.nover, 'href': '?' ~ qs(show=None if show == 'nover' else 'nover')},

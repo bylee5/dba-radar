@@ -36,7 +36,7 @@
 </div>{% endif %}
 
 {% if tab == 'events' %}
-<h1>이벤트 <span class="muted small">최근 {{ days }}일 · {{ events|length }}건</span> {{ fetched(snap, ['events']) }}</h1>
+<h1>이벤트 <span class="muted small">최근 {{ days }}일 · {{ events|length }}건</span> {{ fetched(snap, ['events', 'ali_events']) }}</h1>
 {% set ns = namespace(bad=0, warn=0) %}
 {% for e in events %}{% if e.categories|select('in', BAD_CATS)|list %}{% set ns.bad = ns.bad + 1 %}{% elif e.categories|select('in', WARN_CATS)|list %}{% set ns.warn = ns.warn + 1 %}{% endif %}{% endfor %}
 {{ issues([

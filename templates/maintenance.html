@@ -2,7 +2,7 @@
 {% from "_macros.html" import badge, kind, db_link, toolbar, issues, explain, fetched %}
 {% block title %}유지관리{% endblock %}
 {% block content %}
-<h1>유지관리 {{ fetched(snap, ['maint']) }}</h1>
+<h1>유지관리 {{ fetched(snap, ['maint', 'ali_maint']) }}</h1>
 {% set ns = namespace(d7=0, d30=0, ca30=0, ca90=0, noauto=0) %}
 {% for m in maint %}{% set dd = days_until(m.due) %}{% if dd is not none %}{% if dd <= 7 %}{% set ns.d7 = ns.d7 + 1 %}{% elif dd <= 30 %}{% set ns.d30 = ns.d30 + 1 %}{% endif %}{% endif %}{% endfor %}
 {% for d in windows %}{% set cd = days_until(d.ca_valid_till) %}{% if cd is not none %}{% if cd < 30 %}{% set ns.ca30 = ns.ca30 + 1 %}{% elif cd < 90 %}{% set ns.ca90 = ns.ca90 + 1 %}{% endif %}{% endif %}{% endfor %}

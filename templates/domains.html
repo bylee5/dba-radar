@@ -10,7 +10,7 @@
 </span>
 {% endblock %}
 {% block content %}
-<h1>내부 도메인 (Route 53 Private Hosted Zone) {{ fetched(snap, ['route53', 'rds', 'ec2']) }}</h1>
+<h1>{{ term('private_dns') }} <span class="muted small">{{ 'Route 53 프라이빗 호스팅 영역 · PrivateZone' if has_aws and has_ali else ('PrivateZone' if has_ali else 'Route 53 프라이빗 호스팅 영역') }}</span> {{ fetched(snap, ['route53', 'ali_dns', 'rds', 'ec2']) }}</h1>
 {{ issues([
   {'lv': 'warn', 'label': '내부 도메인이 없는 DB', 'n': n_no_domain, 'href': '#dbdom', 'tip': '표 맨 위에 모아 두었습니다'},
   {'lv': 'warn', 'label': '대상 DB 를 찾을 수 없는 레코드', 'n': n_orphan, 'href': '?' ~ qs(show='unmatched') ~ '#recs', 'tip': 'RDS/DocDB 엔드포인트를 가리키지만 조회된 DB 와 일치하지 않음 (삭제된 DB 또는 미등록 계정)'},

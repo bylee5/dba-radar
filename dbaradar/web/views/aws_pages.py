@@ -224,6 +224,12 @@ def ali_log_view():
     error, events = None, []
     try:
         events = svc().ali_log_events(d, log_type, minutes, ALI_LOG_LIMIT)
+    except alicloud.AliError as e:
+        apis = {("AliRDS", "error"): "rds:DescribeErrorLogs", ("AliRDS", "slow"): "rds:DescribeSlowLogRecords",
+                ("PolarDB", "slow"): "polardb:DescribeSlowLogRecords", ("AliMongo", "error"): "dds:DescribeErrorRecords",
+                ("AliMongo", "slow"): "dds:DescribeSlowLogRecords"}
+        error = (f"권한 없음 — RAM 읽기 권한 {apis.get((d['kind'], log_type), '')} 이(가) 필요합니다 ({e.code})"
+                 if e.denied else f"{e.code}: {e.message}"[:300])
     except Exception as e:  # noqa: BLE001
         error = f"{type(e).__name__}: {e}"[:300]
     types = [(k, t) for k, t in (("error", "오류 로그"), ("slow", "슬로 쿼리")) if k in kinds]

@@ -220,6 +220,21 @@ class PagesTest(unittest.TestCase):
         ecs = next(d for d in self.snap["dbs"] if d["id"] == "i-uf6demodb")
         self.assertEqual(self.client.get("/logs/ali?key=" + urllib.parse.quote(ecs["key"], safe="")).status_code, 404)
 
+    def test_log_view_permission_message(self):
+        from unittest import mock
+        import app as A
+        d = next(d for d in self.snap["dbs"] if d["id"] == "rm-uf6demo01")
+        q = urllib.parse.quote(d["key"], safe="")
+        with mock.patch.object(A.svc(), "ali_log_events", side_effect=AliError("Forbidden", "not authorized", 403)):
+            body = self.body(f"/logs/ali?key={q}&type=slow")
+        self.assertIn("rds:DescribeSlowLogRecords", body)
+        self.assertIn("권한 없음", body)
+
+    def test_neutral_headings(self):
+        self.assertIn("S3 · OSS", self.body("/s3"))
+        self.assertIn("Lambda · Function Compute", self.body("/lambda"))
+        self.assertIn("PrivateZone", self.body("/domains"))
+
     def test_menu_labels(self):
         nav = re.findall(r"<nav>(.*?)</nav>", self.body("/"), re.S)[0]
         for t in ("S3 · OSS", "Lambda · FC", "내부 도메인", "로드밸런서", "이벤트", "유지관리"):

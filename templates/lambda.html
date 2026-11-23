@@ -4,7 +4,7 @@
 {% block content %}
 {% set perm = 'lambda:ListFunctions' %}
 {% include "_denied_notice.html" %}
-<h1>Lambda 함수 <span class="muted small">{{ rows|length }}개</span> {{ fetched(snap, ['lambda', 'sg']) }}
+<h1>{{ term('function') }} <span class="muted small">{{ 'Lambda · Function Compute' if has_aws and has_ali else ('Function Compute' if has_ali else 'Lambda') }} · {{ rows|length }}개</span> {{ fetched(snap, ['lambda', 'ali_fc', 'sg']) }}
   {%- set mats = rows|selectattr('metrics_at')|map(attribute='metrics_at')|list %}
   {% if mats %}{{ done_at(mats|min, '지표 조회', '24시간 호출·오류·스로틀·실행시간 (CloudWatch GetMetricData 는 지표 수만큼 과금되어 긴 주기로 조회)', snap.lambda_metrics_period) }}{% endif %}</h1>
 {{ issues([
