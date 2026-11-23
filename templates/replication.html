@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}데이터 복제{% endblock %}
+{% block filterextra %}
+{% if show_dms and show_dts or src %}
+<span class="sep"></span>
+<span class="seg" title="복제 서비스">
+  <a href="?{{ qs(src=None) }}" class="{{ 'on' if not src }}">전체</a>
+  {% if has_aws %}<a href="?{{ qs(src='dms') }}" class="{{ 'on' if src == 'dms' }}">AWS DMS <b>{{ tasks|length }}</b></a>{% endif %}
+  {% if has_ali %}<a href="?{{ qs(src='dts') }}" class="{{ 'on' if src == 'dts' }}">알리바바 DTS <b>{{ jobs|length }}</b></a>{% endif %}
+</span>
+{% endif %}
+{% endblock %}
+{% block content %}
+<h1>{{ term('replication') }} <span class="muted small">원본 DB → 대상 DB 로 데이터를 옮기거나 계속 동기화하는 {{ term('rep_task') }}</span></h1>
+{% if show_dms %}{% include "_dms_body.html" %}{% endif %}
+{% if show_dms and show_dts %}<hr class="sect-sep">{% endif %}
+{% if show_dts %}{% include "_dts_body.html" %}{% endif %}
+{% if not show_dms and not show_dts %}<p class="muted">선택한 클라우드에는 데이터 복제 서비스가 없습니다.</p>{% endif %}
+{% endblock %}

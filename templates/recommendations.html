@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind, toolbar, issues, fetched %}
+{% block title %}권장사항{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  {% for v, t in [('active', '활성'), ('resolved', '해결됨'), ('dismissed', '무시됨'), ('all', '전체')] %}
+  <a href="?{{ qs(status=v) }}" class="{{ 'on' if status == v }}">{{ t }}{% if v != 'all' %} {{ status_counts.get(v, 0) }}{% endif %}</a>
+  {% endfor %}
+</span>
+{% endblock %}
+{% block content %}
+{% macro sev(s) -%}
+<span class="sev sev-{{ s }}">{{ {'high': '높음', 'medium': '중간', 'low': '낮음', 'informational': '정보'}.get(s, s) }}</span>
+{%- endmacro %}
+<h1>권장사항 {{ fetched(snap, ['recs', 'rds']) }}</h1>
+{{ issues([
+  {'lv': 'bad', 'label': '자체 점검 높음', 'n': checks|selectattr('severity', 'equalto', 'high')|list|length, 'href': '#chk'},
+  {'lv': 'bad', 'label': 'AWS 권장사항 높음', 'n': recs|selectattr('severity', 'equalto', 'high')|list|length, 'href': '#recs'},
+  {'lv': 'warn', 'label': '자체 점검 중간', 'n': checks|selectattr('severity', 'equalto', 'medium')|list|length, 'href': '#chk'},
+  {'lv': 'warn', 'label': 'AWS 권장사항 중간', 'n': recs|selectattr('severity', 'equalto', 'medium')|list|length, 'href': '#recs'},
+  {'lv': 'info', 'label': '낮음 · 정보', 'n': (checks + recs)|selectattr('severity', 'in', ['low', 'informational'])|list|length},
+], '심각도 높음·중간 권장사항이 없습니다') }}
+
+<h2>AWS RDS 권장사항 <span class="muted small">{{ recs|length }}건</span></h2>
+<p class="muted small">RDS 가 구성·성능을 자동 분석한 권장사항입니다 (RDS / Aurora 대상). 행을 펼치면 상세 설명과 근거를 볼 수 있습니다.</p>
+{{ toolbar('recs') }}
+<div class="scroll">
+<table class="grid sortable" id="recs">
+  <thead><tr><th>심각도</th><th>계정</th><th>리전</th><th>대상</th><th>권장사항</th><th>감지 내용</th><th>상태</th><th>갱신</th></tr></thead>
+  <tbody>
+  {% for r in recs %}
+  <tr>
+    <td data-v="{{ {'high': 0, 'medium': 1, 'low': 2}.get(r.severity, 3) }}">{{ sev(r.severity) }}</td>
+    <td>{{ r.account }}</td><td>{{ r.region }}</td>
+    <td class="nowrap">{% if r.db_key %}<a href="{{ url_for('db_detail', key=r.db_key) }}">{{ r.db_label }}</a>{% else %}{{ r.resource or '-' }}{% endif %}</td>
+    <td>
+      <b>{{ rec_types.get(r.type, r.type) }}</b>
+      <details class="inline"><summary class="small">상세</summary>
+        <div class="small">
+          <p><b>{{ r.recommendation }}</b></p>
+          <p class="pre">{{ r.description|md }}</p>
+          {% if r.impact %}<p><b>영향:</b> {{ r.impact|md }}</p>{% endif %}
+          {% if r.context %}<dl class="kv small">{% for k, v in r.context %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+          {% for t, u in r.links %}<a href="{{ u }}" target="_blank" rel="noopener">{{ t }}</a><br>{% endfor %}
+        </div>
+      </details>
+    </td>
+    <td class="small">{{ r.detection|md }}</td>
+    <td class="small">{{ r.status }}</td>
+    <td class="small nowrap">{{ r.updated|dt }}</td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">해당하는 권장사항이 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>자체 점검 <span class="muted small">{{ checks|length }}건</span></h2>
+<p class="muted small">수집된 정보로 판단한 항목입니다 (EC2 DB · DocumentDB 포함). 기준은 <code>config.yaml</code> 의 <code>checks</code>, <code>tags.required</code> 로 조정할 수 있습니다.</p>
+{{ toolbar('chk') }}
+<div class="scroll">
+<table class="grid sortable" id="chk">
+  <thead><tr><th>심각도</th><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>점검 항목</th><th>내용</th></tr></thead>
+  <tbody>
+  {% for c in checks %}
+  <tr>
+    <td data-v="{{ {'high': 0, 'medium': 1, 'low': 2}.get(c.severity, 3) }}">{{ sev(c.severity) }}</td>
+    <td>{{ c.account }}</td><td>{{ c.region }}</td><td>{{ kind(c.kind) }}</td>
+    <td class="nowrap"><a href="{{ url_for('db_detail', key=c.db_key) }}">{{ c.db_label }}</a></td>
+    <td class="nowrap"><b>{{ c.check }}</b></td><td class="small">{{ c.detail }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">점검 결과 문제가 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

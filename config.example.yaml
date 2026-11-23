@@ -1,0 +1,173 @@
+# DBA Radar 설정 예시 — config.yaml 로 복사해서 사용하세요.
+# 환경변수 DBARADAR_CONFIG 로 다른 경로를 지정할 수 있습니다.
+
+cache_ttl_seconds: 300        # AWS 조회 결과 캐시 시간(초). 화면의 [새로고침] 버튼으로 즉시 갱신
+max_workers: 16               # 계정 x 리전 병렬 조회 스레드 수
+default_regions: [ap-northeast-2]
+
+# site_name: DBA Radar · AWS     # 화면 왼쪽 위 이름 (AWS 용 · 알리바바 용을 따로 설치할 때 구분)
+# site_links:                     # 다른 설치본으로 가는 링크 (상단에 표시)
+#   - {name: 알리바바, url: "https://dbaradar-ali.example.com"}
+
+# 운영(EC2) 권장: 액세스 키 없이 EC2 인스턴스 역할 → 각 계정 Role 을 AssumeRole
+# aws_auth:                     # 모든 계정에 공통 적용 (계정에 같은 키를 적으면 계정 값 우선)
+#   credential_source: instance # instance: EC2 인스턴스 역할만 사용 (서버에 키 파일·환경변수가 있어도 무시)
+#                               # profile: ~/.aws 프로파일 (개발 PC) / default: boto3 기본 체인
+#   role_name: DBARadarReadOnly # 각 계정의 Role 이름 → arn:aws:iam::{account_id}:role/DBARadarReadOnly
+#   # via_role_arn: arn:aws:iam::123456789012:role/DBARadarHub  # 허브 Role 을 거쳐 체이닝할 때
+#   # external_id: xxx
+#   sts_region: ap-northeast-2  # 리전 STS 엔드포인트 사용 (STS VPC 엔드포인트가 있으면 그쪽으로)
+# accounts:
+#   - {name: aws-main, account_id: "111122223333"}
+#   - {name: aws-qa,   account_id: "444455556666"}
+#   - {name: aws-xpro, role_arn: "arn:aws:iam::777788889999:role/OtherName"}   # Role 이름이 다르면 ARN 직접
+
+accounts:
+  # 1) ~/.aws/config 의 프로파일 사용 (SSO 프로파일, role_arn 이 들어있는 프로파일 모두 가능)
+  - name: prod
+    profile: prod
+    regions: [ap-northeast-2, ap-northeast-1]
+
+  # 2) 기준 자격증명(source_profile)으로 대상 계정의 Role 을 AssumeRole
+  - name: dev
+    role_arn: arn:aws:iam::111122223333:role/DBARadarReadOnly
+    source_profile: default     # 생략 시 기본 자격증명 체인 사용
+    # external_id: my-external-id
+    regions: all                # 계정에서 활성화된 전체 리전 조회
+
+ec2_db:
+  # 아래 조건 중 하나라도 맞는 EC2 인스턴스를 "EC2 설치형 DB" 로 간주합니다.
+  # EC2 API 필터 문법: * 와일드카드 지원, 대소문자 구분
+  # s3:
+#   refresh_seconds: 21600      # S3 버킷 설정·용량 재조회 주기 (기본 6시간 — 버킷마다 API 여러 번 + 용량은 GetMetricData 과금)
+# lambda:
+#   metrics_refresh_seconds: 21600  # Lambda 호출·오류 지표 재조회 주기 (기본 6시간 — GetMetricData 는 지표 수만큼 과금)
+#                                   # 함수 목록·설정은 일반 수집 주기로 갱신
+#   # Lambda 런타임 판정 기준 (지정하면 기본 목록을 대체)
+#   deprecated_runtimes: [python3.8, python3.9, nodejs16.x, nodejs18.x, java8, go1.x]
+#   ending_runtimes: [nodejs20.x, python3.10]
+
+tags:
+    Role: [db, DB, database]
+  name_patterns: ["*db*", "*DB*", "*mysql*", "*maria*", "*postgres*", "*mongo*", "*oracle*", "*mssql*"]
+  engine_tag: DBEngine          # 엔진 표기용 태그 (없으면 Name 으로 추정)
+  port_tag: DBPort              # 포트 표기용 태그 (선택)
+  # CloudWatch Agent / aws logs CLI 로 전송한 EC2 DB 로그 그룹을 찾는 조건
+  log_group_prefixes: ["/ec2/db/"]
+  log_group_patterns: ["mysql", "maria", "postgres", "mongo"]   # 로그 그룹 이름 부분일치
+
+route53:
+  include_public_zones: false   # true 면 퍼블릭 호스팅 영역도 표시
+  record_types: [A, AAAA, CNAME]
+
+logs:
+  extra_prefixes: []            # 추가로 보여줄 로그 그룹 prefix
+  include_dms: true             # DMS 태스크 로그(dms-tasks-*) 포함
+  # highlight:                  # 로그 보기에서 강조할 키워드 (지정하면 기본 목록을 대체, 대소문자 무시·단어 단위)
+  #   error: [error, fatal, fail, failed, exception, denied, deadlock, timeout]
+  #   warn: [warning, aborted, deprecated, retry, slow]
+  #   info: [started, stopped, "Task is running", "Load finished for table", latency]   # 주요 이벤트 (파란색)
+
+# idle_region_refresh_seconds: 21600  # DB 관련 리소스가 없는 리전은 이 주기(기본 6시간)로만 다시 조회
+
+cve:                            # 보안 화면
+  enabled: true                 # NVD(nvd.nist.gov)에서 오픈소스 엔진 버전의 CVE 조회 (제품명·버전 문자열만 전송)
+  cache_hours: 24               # NVD 결과 디스크 캐시 (data/nvd-cache.json)
+  support_end_warn_days: 180    # 표준 지원 종료 N일 전부터 경고
+  # NVD API 키는 환경변수 NVD_API_KEY 로 지정하면 조회가 빨라집니다 (없으면 30초에 5회 제한)
+
+network:                        # 접속 검사 (검사 위치 → 각 DB)
+  timeout_seconds: 3            # TCP 연결 대기 시간
+  cache_seconds: 600            # 직접 검사 결과 유지 시간 ([다시 검사] 로 즉시 재실행)
+  ssh:                          # EC2 원격 접속(SSH) 검사 — EC2 DB 마다 DB 포트와 함께 검사
+    enabled: true
+    ports:
+      prod: {linux: 18231, windows: 18230}   # 운영
+      dev: {linux: 18181, windows: 18181}    # 개발
+    dev_accounts: [aws-qa]      # 이 계정의 EC2 는 개발 (패턴 가능)
+    dev_name_patterns: ["*dev*"]   # Name 이 이 패턴이면 개발 (대소문자 무시). 나머지는 운영
+    # env_tag: Environment      # 운영/개발 태그가 생기면 지정 (prod·live·prd·운영 → 운영)
+  # locations 가 없으면 'DBA Radar 가 실행 중인 이 서버' 한 곳만 검사 (source_cidrs 로 출발지 지정 가능)
+  # source_cidrs: [10.20.30.0/24]
+  locations:
+    - id: vdi                   # 영문·숫자·-_ (결과 파일 이름에 쓰임)
+      name: 폐쇄망 VDI
+      type: vdi                 # vdi | ec2 | internet  (위치 유형별로 판정 기준이 다름)
+      mode: local               # local: 이 서버에서 직접 검사 (한 곳만) / agent: 에이전트 결과 업로드 / rule: 규칙 분석만
+      source_cidrs: [10.20.30.0/24]   # AWS 에서 보이는 출발지 (VDI 대역, NAT IP 등)
+    - id: mon
+      name: 모니터링 서버 (EC2)
+      type: ec2
+      mode: agent               # 모니터링 서버에서 tools/netcheck_agent.py 실행 → 결과 업로드
+      account: kvx-main         # instance_id 를 주면 Private IP · VPC · 보안그룹을 자동으로 채움
+      region: ap-northeast-2
+      instance_id: i-0123456789abcdef0
+      # private_ip: 10.0.1.10   # 또는 직접 지정
+      # vpc_id: vpc-0abc
+      # security_groups: [sg-0abc]   # DB 보안그룹이 이 SG 를 소스로 참조하면 허용으로 판정
+    - id: inet
+      name: 인터넷 PC
+      type: internet            # 접속되면 '인터넷 노출', 막히면 정상
+      mode: agent               # tools/netcheck_agent.ps1 실행 → 결과 업로드 (없으면 규칙 분석만)
+      source_cidrs: [203.0.113.10/32]  # 회사 인터넷 출구 공인 IP (모르면 생략 → 0.0.0.0/0 규칙만 판정)
+    # - id: ali-moni                     # 알리바바 ECS 에 설치한 DBA Radar 자신 (알리바바 설치본에서 사용)
+    #   name: 알리바바 모니터링 서버
+    #   type: ecs                        # 알리바바 ECS — instance_id 로 Private IP · VPC · 보안그룹 자동 확인
+    #   mode: local
+    #   account: "ali-*"
+    #   region: cn-hangzhou
+    #   instance_id: i-bp1xxxxxxxxxxxx
+
+vmware:                         # 사내 VMware vCenter 의 DB 서버 VM (없으면 이 항목 삭제)
+  - name: vcenter               # 화면에서 '계정' 자리에 표시할 이름 (리전 자리는 on-prem)
+    host: vcenter.example.local # vCenter 주소 (vSphere REST API, 6.5 이상)
+    username: dbaradar@vsphere.local   # vCenter Read-only 역할 계정 (또는 username_env: 환경변수 이름)
+    password_env: VCENTER_PASSWORD     # 비밀번호는 환경변수로만 지정
+    name_patterns: ["*db*"]     # 이 이름 패턴에 맞는 VM 만 DB 로 표시 (대소문자 무시, * 와일드카드)
+    # exclude_name_patterns: ["*-dbtest-*"]
+    # verify_ssl: false         # 자체 서명 인증서면 false, 또는 ca_file: 사내 CA 인증서 경로
+    # 엔진·버전·포트: vSphere 태그 범주 DBEngine / DBVersion / DBPort → 아래 overrides → VM 이름 순으로 판단
+    # overrides:
+    #   PG-ERP-DB01: {engine: mysql, version: 8.0.35, port: 3306}
+    # probe:                    # 엔진을 모르는 VM 의 DB 기본 포트에 접속해 엔진·버전 확인 (로그인하지 않음)
+    #   enabled: false          # MySQL·MariaDB: 인사 패킷의 버전 / SQL Server: PRELOGIN 응답의 버전 / 그 외: 열린 포트로 추정
+    #   discover: true          # 이름 패턴에 맞지 않는 VM 도 DB 기본 포트가 열려 있으면 DB 서버로 목록에 추가 (false: 이름 패턴만)
+    #   cache_file: data/vm_probe.json   # 포트 확인 결과 (재시작 후에도 유지 · 꺼진 VM 은 마지막 결과로 목록 유지)
+    #                           # 주의: MySQL 은 로그인 없이 끊는 접속이 max_connect_errors 에 누적될 수 있음
+    #   cache_hours: 24
+    #   ports: [3306, 5432, 1521, 1433, 27017]   # Redis 등 캐시는 프로젝트 전체에서 제외
+
+# alicloud:                     # 알리바바 클라우드 (없으면 이 항목 삭제)
+#   auth:                         # 모든 알리바바 계정에 공통 적용 (계정 값 우선)
+#     credential_source: ecs_ram_role   # ecs_ram_role: 알리바바 ECS 인스턴스 RAM 역할 (키 없음, 보안 강화 메타데이터 지원)
+#                                       # oidc: RRSA/OIDC 토큰 파일 / profile: ~/.aliyun/config.json / env: 환경변수
+#     # ram_role_name: DBARadarEcsRole  # 인스턴스 역할 이름 (생략하면 메타데이터에서 자동 확인)
+#     role_name: DBARadarReadOnly       # 각 계정 RAM Role → acs:ram::{account_id}:role/DBARadarReadOnly
+#     # via_role_arn: acs:ram::1111111111111111:role/DBARadarHub   # 허브 Role 체이닝
+#     # sts_endpoint: sts-vpc.cn-hangzhou.aliyuncs.com             # VPC 안 STS 엔드포인트
+#   accounts:
+#     - name: ali-main            # 화면에서 '계정' 자리에 표시할 이름
+#       account_id: "1234567890123456"
+#     # - name: ali-dev           # 개발 PC 테스트: CLI 프로파일 (AK/StsToken/RamRoleArn/EcsRamRole/ChainableRamRoleArn)
+#     #   credential_source: profile
+#     #   profile: default
+#       # regions: [cn-hangzhou, cn-shanghai]   # 생략하면 전체 리전 자동 탐색 (리소스 없는 리전은 6시간마다만 확인)
+#   # ecs_db:                     # ECS 설치형 DB 판단 규칙 (생략하면 위 ec2_db 규칙을 그대로 사용)
+#   #   tags: {Role: [db]}
+#   #   name_patterns: ["*db*"]
+#   #   engine_tag: DBEngine
+#   #   port_tag: DBPort
+#   # dts_delay_warn_seconds: 60  # DTS 동기화 지연 경고 기준
+#   # timeout_seconds: 15         # API 호출 제한 시간 (중국 리전은 응답이 느릴 수 있음)
+#   # max_workers: 8
+
+tags:
+  required: []                  # 예: [Service, Owner, Env] — 누락 DB 를 태그 화면/권장사항에 표시
+
+checks:                         # 권장사항 > 자체 점검 기준
+  min_backup_retention_days: 7
+  ca_expiry_warn_days: 90
+
+# history:
+#   db_path: data/history.db    # 변경 이력 저장 위치
+#   interval_seconds: 605       # 백그라운드 수집 주기 (기본: cache_ttl_seconds + 5)

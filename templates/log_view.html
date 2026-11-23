@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_macros.html" import retention, db_link, live_at, autorefresh %}
+{% block title %}{{ group }}{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('logs') }}">CloudWatch 로그</a> › {{ acct }} › {{ rgn }}</p>
+<h1 class="mono">{{ group }} {{ live_at('로그는 화면을 열 때 CloudWatch Logs 에서 바로 조회') }}
+  {{ autorefresh('log', 60, '기준 시각 전후의 고정 구간을 보는 중이라 자동으로 다시 불러오지 않음' if at else '') }}</h1>
+{% if meta %}
+<p class="small">보관 기간 <b>{{ retention(meta.retention_days) }}</b> · 용량 {{ meta.stored_bytes|bytes }} · 클래스 {{ meta.log_class }}
+  {% if db %} · DB {{ db_link(db) }}{% endif %}
+  {% if meta.source == 'DMS' and meta.log_type == 'task' %} · 복제 인스턴스 <a href="{{ url_for('dms_instance', acct=acct, rgn=rgn, id=meta.db_id) }}">{{ meta.db_id }}</a>{% endif %}</p>
+{% if meta.source == 'DMS' and streams and not stream_labels %}<p class="muted small">스트림 이름의 <code>dms-task-</code> 뒤는 태스크 리소스 ID 입니다. DMS 조회 권한이 추가되면 태스크 이름으로 표시됩니다.</p>{% endif %}
+{% endif %}
+
+<form class="logform" method="get">
+  <input type="hidden" name="acct" value="{{ acct }}"><input type="hidden" name="rgn" value="{{ rgn }}">
+  <input type="hidden" name="group" value="{{ group }}">
+  <label>스트림
+    <select name="stream">
+      <option value="">(전체 스트림)</option>
+      {% for s in streams %}
+      <option value="{{ s.name }}" {{ 'selected' if s.name == stream }}>{% if stream_labels.get(s.name) %}{{ stream_labels[s.name] }} ({{ s.name }}){% else %}{{ s.name }}{% endif %} — {{ s.last_event|dt }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% if at %}
+  <input type="hidden" name="at" value="{{ at }}">
+  <label>기준 시각 전
+    <select name="before">{% for m in [2, 5, 10, 30, 60, 180] %}<option value="{{ m }}" {{ 'selected' if m == before }}>{{ m }}분</option>{% endfor %}</select>
+  </label>
+  <label>후
+    <select name="after">{% for m in [1, 2, 5, 10, 30, 60] %}<option value="{{ m }}" {{ 'selected' if m == after }}>{{ m }}분</option>{% endfor %}</select>
+  </label>
+  {% else %}
+  <label>기간
+    <select name="minutes">
+      {% for m, t in [(15, '15분'), (60, '1시간'), (360, '6시간'), (1440, '1일'), (10080, '7일'), (43200, '30일')] %}
+      <option value="{{ m }}" {{ 'selected' if m == minutes }}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <label>필터 패턴 <input name="q" value="{{ pattern }}" placeholder='예: ERROR, "Aborted connection", ?error ?fatal' size="34"></label>
+  <label>최대 <input name="limit" type="number" value="{{ limit }}" min="10" max="5000" step="10" style="width:6em"></label>
+  <button class="btn">조회</button>
+</form>
+<p class="muted small">CloudWatch Logs <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/FilterAndPatternSyntax.html" target="_blank" rel="noopener">필터 패턴 문법</a>을 사용합니다. 최신 로그가 위에 표시됩니다.</p>
+
+{% if at %}
+<div class="at-banner">기준 시각 <b>{{ at_time|dt }}</b>{% if request.args.get('why') %} ({{ request.args.get('why') }}){% endif %}
+  전 {{ before }}분 ~ 후 {{ after }}분 로그입니다. 기준 시각에 가장 가까운 줄을 <span class="at-mark">표시</span>하고 그 위치로 이동합니다.
+  <a href="{{ url_for('log_view', acct=acct, rgn=rgn, group=group, stream=stream, minutes=60) }}">최근 로그로 보기</a></div>
+<script>window.LOG_AT = {{ at }};</script>
+{% endif %}
+{% if error %}<div class="alert">{{ error }}</div>{% endif %}
+
+<div class="toolbar">
+  <span class="seg lvf">
+    <a href="#" data-lv="all" class="on">전체 <span class="n">{{ events|length }}</span></a>
+    <a href="#" data-lv="error"><i class="lv-dot err"></i>오류 <span class="n">-</span></a>
+    <a href="#" data-lv="warn"><i class="lv-dot warn"></i>경고 <span class="n">-</span></a>
+    <a href="#" data-lv="info"><i class="lv-dot info"></i>주요 이벤트 <span class="n">-</span></a>
+  </span>
+  <input type="search" class="lsearch" placeholder="결과 내 검색 (브라우저)">
+  <label class="small"><input type="checkbox" class="wrap-toggle" checked> 줄바꿈</label>
+  <span class="muted small lshown"></span>
+</div>
+<p class="muted small">오류 키워드는 <span class="kw-err">빨간색</span>, 경고는 <span class="kw-warn">주황색</span>,
+  상태 변화·진행 같은 주요 이벤트는 <span class="kw-info">파란색</span>으로 표시하고 해당 줄 왼쪽에 색 막대를 붙입니다.
+  {% if log_keywords.profile == 'dms' %}DMS 로그는 레벨 표기(<code>]E:</code> <code>]F:</code> 오류, <code>]W:</code> 경고), <span class="kw-comp">[컴포넌트]</span>,
+  <span class="kw-obj">'스키마'.'테이블'</span>, <span class="kw-num">수치·단위</span>도 구분합니다.{% endif %}
+  키워드는 설정 파일의 <code>logs.highlight</code> 로 바꿀 수 있습니다.</p>
+<script>window.LOG_KEYWORDS = {{ log_keywords|tojson }};</script>
+<div class="logbox wrap">
+  {% for e in events %}
+  <div class="logline" data-ts="{{ e.ts }}"><span class="ts">{{ e.time|dt }}</span>{% if not stream %}<span class="st">{{ stream_labels.get(e.stream, e.stream) }}</span>{% endif %}<span class="msg">{{ e.message }}</span></div>
+  {% else %}
+  <div class="muted">해당 기간에 로그가 없습니다.</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind, db_link, log_link, retention, toolbar, issues, explain, fetched %}
+{% block title %}CloudWatch 로그{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(view=None) }}" class="{{ 'on' if view != 'group' }}">DB별</a>
+  <a href="?{{ qs(view='group') }}" class="{{ 'on' if view == 'group' }}">로그 그룹별</a>
+</span>
+<span class="seg">
+  <a href="?{{ qs(source=None) }}" class="{{ 'on' if not source }}">전체</a>
+  {% for s in sources %}<a href="?{{ qs(source=s) }}" class="{{ 'on' if source == s }}">{{ s }}</a>{% endfor %}
+</span>
+{% endblock %}
+{% block content %}
+<h1>CloudWatch 로그 <span class="muted small">{% if view != 'group' %}DB {{ db_rows|length }}개 · {% endif %}로그 그룹 {{ groups|length }}건 · {{ groups|sum(attribute='stored_bytes')|bytes }}</span> {{ fetched(snap, ['logs', 'rds']) }}</h1>
+{{ issues([
+  {'lv': 'warn', 'label': '로그가 수집되지 않는 DB', 'n': no_logs|length, 'href': '#nolog'},
+  {'lv': 'info', 'label': '보관 기간 무기한 로그 그룹', 'n': groups|rejectattr('retention_days')|list|length, 'href': '?' ~ qs(view='group')},
+], '모든 DB 의 로그가 수집되고 있습니다') }}
+{% call explain() %}<p>RDS/Aurora(<code>/aws/rds/…</code>), DocumentDB(<code>/aws/docdb/…</code>), DMS(<code>dms-tasks-…</code>),
+  그리고 설정의 <code>ec2_db.log_group_prefixes / log_group_patterns</code> 에 맞는 EC2 DB 로그 그룹을 표시합니다.
+  EC2 로그 그룹은 이름에 인스턴스 ID 또는 Name 태그가 포함되어 있으면 해당 DB 와 연결됩니다.</p>
+<p>DB별 보기: DB 1개 = 1행입니다. 로그 유형을 누르면 해당 로그를 볼 수 있고, 마우스를 올리면 로그 그룹 이름과 용량이 보입니다.
+  <span class="warn-text">주황색</span> 보관 기간은 무기한(만료 없음)이며, 무기한 그룹이 있는 DB 가 위에 옵니다.</p>{% endcall %}
+{% if view != 'group' %}
+{{ toolbar('lgdb', 'DB 이름, 로그 유형 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="lgdb">
+  <thead><tr><th>계정</th><th>리전</th><th>출처</th><th>DB</th><th>로그 유형 (보관 기간)</th>
+    <th class="num">그룹 수</th><th>보관 기간</th><th class="num">총 용량</th></tr></thead>
+  <tbody>
+  {% for r in db_rows %}
+  <tr>
+    <td>{{ r.account }}</td><td>{{ r.region }}</td><td>{{ kind(r.source) }}</td>
+    <td class="nowrap">{% if r.db %}{{ db_link(r.db) }}{% elif r.db_key %}<a href="{{ url_for('db_detail', key=r.db_key) }}">{{ r.label }}</a>{% elif r.source == 'DMS' and r.groups[0].log_type == 'task' %}<a href="{{ url_for('dms_instance', acct=r.account, rgn=r.region, id=r.label) }}">{{ r.label }}</a> <span class="muted small">복제 인스턴스</span>{% else %}<span class="muted">{{ r.label }}</span>{% endif %}</td>
+    <td class="nowrap">{% for g in r.groups %}<a class="ltype" href="{{ url_for('log_view', acct=g.account, rgn=g.region, group=g.name) }}"
+        title="{{ g.name }} · {{ g.stored_bytes|bytes }}">{{ g.log_type or g.name.rsplit('/', 1)[-1] }} <span class="{{ 'warn-text' if not g.retention_days else 'muted' }}">{{ g.retention_days|retention }}</span></a>{% endfor %}</td>
+    <td class="num">{{ r.groups|length }}</td>
+    <td class="nowrap small" data-v="{{ 999999 if r.never else (r.retention[0] if r.retention else 0) }}">
+      {% if r.retention %}{{ r.retention[0]|retention }}{% if r.retention|length > 1 %} ~ {{ r.retention[-1]|retention }}{% endif %}{% endif %}
+      {% if r.never %}{% if r.retention %}<br>{% endif %}<span class="warn-text">무기한 {{ r.never }}개</span>{% endif %}</td>
+    <td class="num nowrap" data-v="{{ r.bytes }}">{{ r.bytes|bytes }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+{{ toolbar('lg', '로그 그룹, DB 이름 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="lg">
+  <thead><tr><th>계정</th><th>리전</th><th>출처</th><th>로그 그룹</th><th>로그 유형</th><th>DB</th>
+    <th>보관 기간</th><th class="num">용량</th><th>클래스</th><th>KMS</th><th>생성</th><th></th></tr></thead>
+  <tbody>
+  {% for g in groups %}
+  <tr>
+    <td>{{ g.account }}</td><td>{{ g.region }}</td><td>{{ kind(g.source) }}</td>
+    <td class="mono small">{{ g.name }}</td><td>{{ g.log_type }}</td>
+    <td>{% if g.db_key %}<a href="{{ url_for('db_detail', key=g.db_key) }}">{{ g.db_label }}</a>
+        {% elif g.db_label %}{{ g.db_label }}{% else %}<span class="muted">{{ g.db_id or '-' }}</span>{% endif %}</td>
+    <td data-v="{{ g.retention_days or 999999 }}">{{ retention(g.retention_days) }}</td>
+    <td class="num nowrap" data-v="{{ g.stored_bytes }}">{{ g.stored_bytes|bytes }}</td>
+    <td class="small">{{ g.log_class }}</td><td>{{ g.kms|yn }}</td><td class="small nowrap">{{ g.created|dt }}</td>
+    <td>{{ log_link(g, '로그 보기') }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+{% if no_logs %}
+<details id="nolog" class="snaps" open style="margin-top:18px"><summary><b class="warn-text">로그가 CloudWatch 로 수집되지 않는 DB</b> <span class="muted small">{{ no_logs|length }}</span></summary>
+<div class="scroll" style="max-height: 300px">
+<table class="grid small">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th></tr></thead>
+  {% for d in no_logs %}<tr><td>{{ d.account }}</td><td>{{ d.region }}</td><td>{{ kind(d.kind) }}</td><td>{{ db_link(d) }}</td><td>{{ d.engine }}</td></tr>{% endfor %}
+</table>
+</div>
+</details>
+{% endif %}
+
+{% endblock %}

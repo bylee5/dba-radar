@@ -1,0 +1,139 @@
+{# 데이터 복제 화면의 AWS DMS 부분 (replication.html 에서 include) #}
+{% from "_macros.html" import badge, toolbar, issues, fetched %}
+<h2 class="sect">AWS DMS <span class="muted small">Database Migration Service</span> {{ fetched(snap, ['dms', 'dmsm', 'logs']) }}</h2>
+{% set ns = namespace(bad=0, tblerr=0, stopped=0) %}
+{% for t in tasks %}{% if status_class(t.status) == 'bad' %}{% set ns.bad = ns.bad + 1 %}{% endif %}
+  {%- if t.tables_errored %}{% set ns.tblerr = ns.tblerr + 1 %}{% endif %}{% endfor %}
+{{ issues([
+  {'lv': 'bad', 'label': '오류 · 중지된 복제 작업', 'n': ns.bad, 'href': '#tasks'},
+  {'lv': 'bad', 'label': '테이블 오류가 있는 복제 작업', 'n': ns.tblerr, 'href': '#tasks'},
+  {'lv': 'warn', 'label': '퍼블릭 복제 인스턴스', 'n': dms_instances|selectattr('api')|map(attribute='api')|selectattr('public')|list|length, 'href': '#ri'},
+], '오류 상태의 DMS 복제 작업이 없습니다') }}
+
+<h2>{{ term('rep_task') }} <span class="muted small">{{ tasks|length }} · 오류 → 중지 → 전체 로드 100% 미만 순으로 위에 옵니다</span></h2>
+{{ toolbar('tasks') }}
+<div class="scroll fit">
+<table class="grid sortable oneline full" id="tasks">
+  <thead><tr><th>계정</th><th>리전</th><th>{{ term('rep_task') }}</th><th>상태</th><th>유형</th><th>소스</th><th>타깃</th><th>{{ term('rep_instance') }}</th>
+    <th class="num nw">{{ term('full_load') }}</th><th class="nw" title="전체 로드(기존 데이터 일괄 복사) 단계의 테이블 수&#10;완료: 복사 끝남 · 로딩: 복사 중 · 대기: 복사 시작 전 · 오류: Table error 로 복제 안 됨&#10;정렬하면 오류 → 대기·로딩이 많은 순">테이블 (완료·로딩·대기·오류)</th>
+    <th>시작</th><th title="CloudWatch Logs (태스크 로깅이 켜져 있어야 기록됨)">CW 로그</th><th>마지막 오류 / 중지 사유</th></tr></thead>
+  <tbody>
+  {% for t in tasks %}
+  <tr>
+    <td>{{ t.account }}</td><td>{{ t.region }}</td>
+    <td>{% if t.kind == 'task' %}<a class="cut l" title="{{ t.id }}" href="{{ url_for('dms_task', acct=t.account, rgn=t.region, arn=t.arn) }}">{{ t.id }}</a>{% else %}<span class="cut l" title="{{ t.id }}">{{ t.id }}</span><span class="sub">serverless</span>{% endif %}</td>
+    <td>{{ badge(t.status) }}</td><td>{{ t.migration_type }}</td>
+    <td title="{{ t.source }} ({{ t.source_engine }})"><span class="cut s">{{ t.source }}</span>{% if t.source_engine %} <span class="eng-tag">{{ t.source_engine|replace("Amazon ", "")|replace("Microsoft ", "") }}</span>{% endif %}</td>
+    <td title="{{ t.target }} ({{ t.target_engine }})"><span class="cut s">{{ t.target }}</span>{% if t.target_engine %} <span class="eng-tag">{{ t.target_engine|replace("Amazon ", "")|replace("Microsoft ", "") }}</span>{% endif %}</td>
+    <td>{% if t.kind == 'task' %}<a class="cut s" title="{{ t.instance }}" href="{{ url_for('dms_instance', acct=t.account, rgn=t.region, id=t.instance) }}">{{ t.instance }}</a>{% else %}<span class="cut s" title="{{ t.instance }}">{{ t.instance }}</span>{% endif %}</td>
+    <td class="num">{% if t.progress is not none %}<div class="bar"><span style="width:{{ t.progress }}%"></span></div><span class="{{ 'load-low' if t.progress < 100 }}" {% if t.progress < 100 %}title="전체 로드가 끝나지 않음"{% endif %}>{{ t.progress }}%</span>{% else %}-{% endif %}</td>
+    {% set tl, tg, tq, te = t.tables_loaded, t.tables_loading or 0, t.tables_queued or 0, t.tables_errored or 0 %}
+    <td class="tbls" data-v="{{ te * 1000000 + (tg + tq) * 1000 if tl is not none else -1 }}">
+      {%- if tl is none and not (tg or tq or te) %}<span class="muted">-</span>
+      {%- else %}
+      {%- if te %}<span class="tchip err" title="오류 {{ te }}개 테이블 — 복제되지 않음 (태스크 상세의 테이블 통계에서 Table error 확인 후 다시 로드)">오류 {{ te }}</span>{% endif %}
+      <span class="tchip done" title="전체 로드 완료 {{ tl or 0 }}개">완료 {{ tl or 0 }}</span>
+      {%- if tg %}<span class="tchip run" title="지금 복사 중 {{ tg }}개">로딩 {{ tg }}</span>{% endif %}
+      {%- if tq %}<span class="tchip wait{{ ' stall' if not tg }}" title="복사 시작 전 {{ tq }}개{{ ' — 복사 중인 테이블이 없어 진행이 멈췄을 수 있음' if not tg }}">대기 {{ tq }}{{ ' ⚠' if not tg }}</span>{% endif %}
+      {%- endif %}</td>
+    <td class="dt">{{ t.started|dt }}</td>
+    <td>{% if t.log_group %}
+      <a href="{{ url_for('log_view', acct=t.account, rgn=t.region, group=t.log_group, stream=t.log_stream, minutes=60) }}"
+         title="{{ t.log_group }}{{ ' / ' ~ t.log_stream if t.log_stream }}{{ '' if t.log_found else ' (로그 그룹 목록에서 찾지 못함 — 로깅 꺼짐 또는 권한 확인)' }}"
+         class="{{ '' if t.log_found else 'muted' }}">최근 1시간</a>
+      · <a href="{{ url_for('log_view', acct=t.account, rgn=t.region, group=t.log_group, stream=t.log_stream, minutes=1440, q='?"]E:" ?"]F:"') }}"
+         title="24시간 내 오류(E)·치명(F) 로그만" class="dms-err-link {{ 'bad-text' if t.last_failure or t.tables_errored else ('' if t.log_found else 'muted') }}"
+         data-err-url="{{ url_for('api_dms_log_errors', acct=t.account, rgn=t.region, group=t.log_group, stream=t.log_stream) }}">오류</a><span class="dms-err-count"></span>
+      {%- if not t.log_found %} <span class="muted" title="로그 그룹 목록에서 찾지 못함 — 태스크 로깅이 꺼져 있거나 로그 조회 권한이 없을 수 있음">?</span>{% endif %}
+    {% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="rest" title="{{ t.last_failure or t.stop_reason }}">{% if t.error_at_ms and t.log_group %}<a href="{{ url_for('log_view', acct=t.account, rgn=t.region, group=t.log_group, stream=t.log_stream, at=t.error_at_ms, before=10, after=5, why=t.error_at_src) }}" title="{{ t.error_at|dt }} ({{ t.error_at_src }}) 기준 전 10분 ~ 후 5분 CloudWatch 로그">▸ 전후 로그</a> {% endif %}{{ t.last_failure or t.stop_reason or '-' }}</td>
+  </tr>
+  {% else %}<tr><td colspan="13" class="muted">태스크가 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<script>
+// '오류' 링크: 최근 24시간 오류(E)·치명(F) 로그가 실제로 있는지 조회해서 표시
+(function () {
+  const links = Array.from(document.querySelectorAll('a.dms-err-link[data-err-url]'));
+  let i = 0;
+  async function worker() {
+    while (i < links.length) {
+      const a = links[i++], badge = a.nextElementSibling;
+      try {
+        const r = await fetch(a.dataset.errUrl);
+        const d = await r.json();
+        if (!r.ok || d.error) { a.title += ' — 조회 실패: ' + (d.error || r.status); continue; }
+        if (d.count > 0) {
+          a.classList.remove('muted');
+          a.classList.add('bad-text');
+          a.style.fontWeight = 'bold';
+          badge.className = 'dms-err-count bad-text small';
+          badge.textContent = ' ' + d.count + (d.more ? '+' : '') + '건';
+          a.title = '24시간 내 오류(E)·치명(F) 로그 ' + d.count + (d.more ? '건 이상' : '건')
+            + (d.last_ts ? '\n최근: ' + new Date(d.last_ts).toLocaleString() : '')
+            + (d.last_msg ? '\n' + d.last_msg : '');
+        } else {
+          a.classList.remove('bad-text');
+          a.classList.add('muted');
+          a.title = '24시간 내 오류(E)·치명(F) 로그 없음' + (d.missing ? ' (로그 그룹/스트림 없음)' : '');
+        }
+      } catch (e) { a.title += ' — 조회 실패: ' + e; }
+    }
+  }
+  for (let k = 0; k < Math.min(4, links.length); k++) worker();
+})();
+</script>
+
+{% set show_all = request.args.get('ri') == 'all' %}
+{% set ri_hidden = dms_instances|selectattr('state', 'in', ['deleted', 'unknown'])|list %}
+{% set ri_rows = dms_instances if show_all else dms_instances|rejectattr('state', 'in', ['deleted', 'unknown'])|list %}
+<h2>{{ term('rep_instance') }} <span class="muted small">{{ ri_rows|length }}{% if ri_hidden %} / 전체 {{ dms_instances|length }}{% endif %}</span>
+  {% if ri_hidden %}<span class="seg small" style="margin-left:8px">
+    <a href="?{{ qs(ri=None) }}" class="{{ 'on' if not show_all }}">있는 것만</a>
+    <a href="?{{ qs(ri='all') }}" class="{{ 'on' if show_all }}">삭제·미확인 포함 (+{{ ri_hidden|length }})</a>
+  </span>{% endif %}</h2>
+<p class="muted small">DMS API 외에 CloudWatch 메트릭(<code>AWS/DMS</code>)과 태스크 로그 그룹(<code>dms-tasks-…</code>)에서 찾은 인스턴스도 포함합니다.
+  로그 그룹은 인스턴스를 지워도 남기 때문에, API 로 조회되는 계정에서 목록에 없으면 <b>삭제됨</b>,
+  API 권한이 없는 계정에서는 최근 2주 메트릭이 있으면 <b>최근 활동</b>, 로그만 있으면 <b>확인 불가</b>로 표시합니다.
+  인스턴스 이름을 누르면 메트릭·태스크·로그·이벤트를 볼 수 있습니다.</p>
+{{ toolbar('ri') }}
+<div class="scroll">
+<table class="grid sortable" id="ri">
+  <thead><tr><th>계정</th><th>리전</th><th>인스턴스</th><th>출처</th><th>상태</th><th>{{ term('spec') }}</th><th>엔진 버전</th><th class="num">스토리지(GiB)</th>
+    <th>{{ term('ha') }}</th><th>퍼블릭</th><th class="num">{{ term('rep_task') }}</th><th>로그 그룹</th><th>VPC</th><th>Private IP</th><th>생성</th></tr></thead>
+  <tbody>
+  {% for x in ri_rows %}{% set i = x.api %}
+  <tr class="{{ 'ri-gone' if x.state in ('deleted', 'unknown') }}"><td>{{ x.account }}</td><td>{{ x.region }}</td>
+    <td class="nowrap"><a href="{{ url_for('dms_instance', acct=x.account, rgn=x.region, id=x.id) }}">{{ x.id }}</a></td>
+    <td class="small nowrap">{{ x.sources|join(', ') }}</td>
+    <td class="nowrap">{% if i %}{{ badge(i.status) }}
+      {%- elif x.state == 'deleted' %}<span class="cat cat-bad" title="이 계정·리전은 DMS API 로 조회되는데 목록에 없음 — 인스턴스는 삭제되고 {{ x.sources|join('·') }}만 남음">삭제됨</span>
+      {%- elif x.state == 'recent' %}<span class="cat cat-warn" title="DMS API 권한이 없어 확인 불가 — 최근 2주 내 CloudWatch 메트릭이 있어 존재할 가능성이 높음">최근 활동</span>
+      {%- else %}<span class="cat" title="DMS API 권한이 없고 메트릭도 없음 — 로그 그룹만 남아 있어 삭제됐을 가능성이 높음 (dms:DescribeReplicationInstances 권한 필요)">확인 불가</span>{% endif %}</td><td>{{ i['class'] if i else '-' }}</td>
+    <td>{{ i.engine_version if i else '-' }}</td><td class="num">{{ i.storage if i else '-' }}</td>
+    <td>{{ i.multi_az|yn if i else '-' }}</td><td>{{ i.public|yn if i else '-' }}</td>
+    <td class="num">{{ x.n_tasks }}</td>
+    <td class="small nowrap">{% if x.log_group %}<a href="{{ url_for('log_view', acct=x.account, rgn=x.region, group=x.log_group.name) }}">{{ x.log_group.name }}</a>{% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="small">{{ i.vpc_id if i else '-' }}</td><td class="mono small">{{ i.private_ips|join(', ') if i else '-' }}</td>
+    <td class="small nowrap">{{ i.created|dt if i else '-' }}</td></tr>
+  {% else %}<tr><td colspan="15" class="muted">복제 인스턴스가 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>DMS 엔드포인트 <span class="muted small">원본 · 대상 DB 연결 정보</span> <span class="muted small">{{ endpoints|length }}</span></h2>
+{{ toolbar('eps') }}
+<div class="scroll">
+<table class="grid sortable" id="eps">
+  <thead><tr><th>계정</th><th>리전</th><th>엔드포인트</th><th>유형</th><th>엔진</th><th>서버</th><th>포트</th><th>DB</th><th>SSL</th><th>상태</th><th>연결된 DB</th></tr></thead>
+  <tbody>
+  {% for e in endpoints %}
+  <tr><td>{{ e.account }}</td><td>{{ e.region }}</td><td>{{ e.id }}</td><td>{{ e.endpoint_type }}</td><td>{{ e.engine }}</td>
+    <td class="mono small">{{ e.server or '-' }}</td><td>{{ e.port or '-' }}</td><td>{{ e.database or '-' }}</td><td class="small">{{ e.ssl }}</td>
+    <td>{{ badge(e.status) }}</td>
+    <td>{% if e.db_key %}<a href="{{ url_for('db_detail', key=e.db_key) }}">{{ e.db_label }}</a>{% else %}<span class="muted">-</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="11" class="muted">엔드포인트가 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>

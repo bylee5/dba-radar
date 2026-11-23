@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kind, db_link, toolbar, issues, explain, fetched %}
+{% block title %}내부 도메인{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(show=None) }}" class="{{ 'on' if show == 'all' }}">전체 레코드</a>
+  <a href="?{{ qs(show='matched') }}" class="{{ 'on' if show == 'matched' }}">DB 연결됨</a>
+  <a href="?{{ qs(show='unmatched') }}" class="{{ 'on' if show == 'unmatched' }}">연결 안 됨</a>
+</span>
+{% endblock %}
+{% block content %}
+<h1>내부 도메인 (Route 53 Private Hosted Zone) {{ fetched(snap, ['route53', 'rds', 'ec2']) }}</h1>
+{{ issues([
+  {'lv': 'warn', 'label': '내부 도메인이 없는 DB', 'n': n_no_domain, 'href': '#dbdom', 'tip': '표 맨 위에 모아 두었습니다'},
+  {'lv': 'warn', 'label': '대상 DB 를 찾을 수 없는 레코드', 'n': n_orphan, 'href': '?' ~ qs(show='unmatched') ~ '#recs', 'tip': 'RDS/DocDB 엔드포인트를 가리키지만 조회된 DB 와 일치하지 않음 (삭제된 DB 또는 미등록 계정)'},
+  {'lv': 'info', 'label': 'Public 호스팅 영역', 'n': n_public, 'href': '#zones'},
+], '모든 DB 에 내부 도메인이 연결되어 있습니다') }}
+{% call explain() %}<p>모든 계정의 레코드를 모아 CNAME/A/Alias 값을 DB 엔드포인트·Private IP 와 대조합니다.
+  CNAME 이 다른 내부 레코드를 가리키는 경우 최대 5단계까지 따라가며, 다른 계정의 호스팅 영역에 있는 레코드도 매칭됩니다.
+  내부 도메인이 있는 DB 를 먼저 보여주고, 도메인이 없는 DB 는 표 아래에 모았습니다.</p>{% endcall %}
+
+<h2>DB 별 사용 가능한 내부 도메인 <span class="muted small">도메인 있음 → 없음 순</span></h2>
+{{ toolbar('dbdom') }}
+<div class="scroll">
+<table class="grid sortable" id="dbdom">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th><th>AWS 엔드포인트</th><th>내부 도메인</th><th>해석 경로</th></tr></thead>
+  <tbody>
+  {% for d in db_rows %}
+  <tr class="{{ 'member' if d.cluster_id }}">
+    <td>{{ d.account }}</td><td>{{ d.region }}</td><td>{{ kind(d.kind) }}</td>
+    <td class="nowrap">{% if d.cluster_id %}<span class="muted">└ </span>{% endif %}{{ db_link(d) }}</td>
+    <td>{{ d.engine }}</td>
+    <td class="mono small">{{ d.endpoint or '-' }}{% if d.reader_endpoint %}<br><span class="muted">ro:</span> {{ d.reader_endpoint }}{% endif %}{% if d.private_ip %}<br>{{ d.private_ip }}{% endif %}</td>
+    <td class="mono small">{% for x in d.domains %}<div>{{ x.name }} <span class="muted">({{ x.zone_account }})</span></div>{% else %}<span class="warn-text">없음</span>{% endfor %}</td>
+    <td class="mono small muted">{% for x in d.domains %}<div>{{ x.chain|join(' → ') }}</div>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>레코드 <span class="muted small">{{ records|length }}건</span></h2>
+{{ toolbar('recs') }}
+<div class="scroll">
+<table class="grid sortable" id="recs">
+  <thead><tr><th>호스팅 영역 계정</th><th>호스팅 영역</th><th>레코드</th><th>유형</th><th>TTL</th><th>값</th><th>대상 DB</th></tr></thead>
+  <tbody>
+  {% for r in records %}
+  <tr>
+    <td>{{ r.account }}</td><td>{{ r.zone }}{% if not r.private %} <span class="badge warn">public</span>{% endif %}</td>
+    <td class="mono">{{ r.name }}</td><td>{{ r.rtype }}{% if r.alias %} <span class="muted small">alias</span>{% endif %}</td>
+    <td class="num">{{ r.ttl or '-' }}</td>
+    <td class="mono small clip" title="{{ r['values']|join(', ') }}">{{ r['values']|join('<br>'|safe) }}</td>
+    <td>{% if r.db_key %}<a href="{{ url_for('db_detail', key=r.db_key) }}">{{ r.db_label }}</a>{% else %}<span class="muted">-</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2 id="zones">호스팅 영역</h2>
+<table class="grid small">
+  <tr><th>계정</th><th>영역</th><th>ID</th><th>연결된 VPC</th><th class="num">레코드(A/CNAME)</th><th>설명</th></tr>
+  {% for z in zones %}
+  <tr><td>{{ z.account }}</td><td>{{ z.zone }}{% if not z.private %} <span class="badge warn">public</span>{% endif %}</td>
+    <td class="mono">{{ z.zone_id }}</td><td class="small">{{ z.vpcs|join('<br>'|safe) or '-' }}</td>
+    <td class="num">{{ z.record_count }}</td><td class="muted">{{ z.comment }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">호스팅 영역이 없습니다.</td></tr>{% endfor %}
+</table>
+{% endblock %}

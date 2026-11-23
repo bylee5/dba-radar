@@ -1,0 +1,416 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kind, db_link, log_link, retention, issues, fetched %}
+{% block title %}{{ d.label }}{% endblock %}
+{% block content %}
+{% set ali = d.cloud == 'ali' %}
+{% macro pi_days(n) -%}
+{%- if not n -%}-{%- elif n == 7 -%}7일 (무료)
+{%- elif n % 365 == 0 or n == 731 -%}{{ (n // 365) }}년
+{%- elif n % 31 == 0 -%}{{ n // 31 }}개월
+{%- else -%}{{ n }}일{%- endif -%}
+{%- endmacro %}
+
+<p class="crumb"><a href="{{ url_for('inventory') }}">DB 인벤토리</a> › {{ d.account }} › {{ d.region }}</p>
+<h1>{{ kind(d.kind) }} {{ d.label }} {{ badge(d.status) }}
+  {% if d.role == 'cluster' %}<span class="muted small">클러스터</span>{% endif %} {{ fetched(snap, ['rds', 'ec2', 'vm', 'route53', 'logs', 'sg']) }}</h1>
+{% if d.cluster_id and cluster %}<p>소속 클러스터: {{ db_link(cluster) }}</p>{% endif %}
+
+{# ---------------------------------------------------------------- 확인 필요 (이 DB 의 이슈를 한곳에 모아 맨 위에) #}
+{% set mts = d.maint + (cluster.maint if cluster else []) %}
+{% set rcs = (d.recs + (cluster.recs if cluster else []))|selectattr('status', 'equalto', 'active')|list %}
+{% set SEV_LV = {'high': 'bad', 'medium': 'warn'} %}
+{% set CHECK_SEC = {'이벤트 구독 없음': 'sec-subs', 'CloudWatch 로그 미수집': 'sec-logs', '로그 보관 기간 무기한': 'sec-logs',
+                    '최근 장애 이벤트': 'sec-events', '인터넷 공개 로드밸런서 대상': 'sec-elb', '로드밸런서 헬스 체크 비정상': 'sec-elb',
+                    'CA 인증서 만료 임박': 'sec-spec', '퍼블릭 액세스': 'sec-net', '스토리지 미암호화': 'sec-spec',
+                    '삭제 방지 꺼짐': 'sec-spec', '백업 보관 기간 짧음': 'sec-backup', '자동 마이너 버전 업그레이드 꺼짐': 'sec-backup'} %}
+{% set I = [] %}
+{% if status_class(d.status) == 'bad' %}{% set _ = I.append({'lv': 'bad', 'what': '상태 이상', 'detail': d.status, 'sec': ''}) %}{% endif %}
+{% if ver and ver.verdict == 'urgent' %}{% set _ = I.append({'lv': 'bad', 'what': '보안취약점 긴급', 'detail': (ver.urgent_reasons or ver.reasons)|join(' · '), 'sec': 'sec-ver'}) %}
+{% elif ver and ver.verdict == 'upgrade' %}{% set _ = I.append({'lv': 'warn', 'what': '업그레이드 권장', 'detail': ver.reasons|join(' · '), 'sec': 'sec-ver'}) %}{% endif %}
+{% for r in net if r.verdict in ['exposed', 'internal', 'sg', 'fw', 'fw_sg?', 'route', 'dns'] %}
+  {% set _ = I.append({'lv': r.verdict_cls if r.verdict_cls in ('bad', 'warn') else 'warn', 'what': '접속 검사 · ' ~ net_locs.get(r.loc, r.loc),
+                       'detail': r.verdict_text ~ ' — ' ~ (r.ip or r.host) ~ ':' ~ r.port, 'sec': 'sec-net'}) %}
+{% endfor %}
+{% for m in mts %}{% set due = [m.current_apply, m.auto_applied_after, m.forced_apply]|select|min if [m.current_apply, m.auto_applied_after, m.forced_apply]|select|list else none %}
+  {% set dd = days_until(due) %}
+  {% set _ = I.append({'lv': 'bad' if dd is not none and dd <= 7 else 'warn', 'what': '대기 중인 유지관리',
+                       'detail': m.action ~ ((' · ' ~ due|dt ~ ' (' ~ ('D-' ~ dd if dd >= 0 else '지남') ~ ')') if due else ''), 'sec': 'sec-maint'}) %}
+{% endfor %}
+{% for r in rcs %}{% set _ = I.append({'lv': SEV_LV.get(r.severity, 'info'), 'what': 'AWS 권장사항', 'detail': rec_types.get(r.type, r.type), 'sec': 'sec-recs'}) %}{% endfor %}
+{% for c in checks %}{% set _ = I.append({'lv': SEV_LV.get(c.severity, 'info'), 'what': c.check,
+    'detail': c.detail ~ (' (클러스터)' if cluster and c.db_key == cluster.key else ''), 'sec': CHECK_SEC.get(c.check, '')}) %}{% endfor %}
+{% if (d.role == 'cluster' or not d.cluster_id) and not domains %}{% set _ = I.append({'lv': 'warn', 'what': '내부 도메인 없음', 'detail': 'Route 53 레코드가 연결되어 있지 않습니다.', 'sec': 'sec-dom'}) %}{% endif %}
+
+{% if I %}
+<section class="issues lv-{{ 'bad' if I|selectattr('lv', 'equalto', 'bad')|list else ('warn' if I|selectattr('lv', 'equalto', 'warn')|list else 'info') }}" style="display:block">
+  <div class="issues-title" style="margin-bottom:6px">확인 필요 <span class="muted small">{{ I|length }}건</span></div>
+  <table class="grid small issue-list">
+    {% for lv in ('bad', 'warn', 'info') %}{% for x in I if x.lv == lv %}
+    <tr><td class="nowrap"><span class="issue i-{{ lv }}">{{ {'bad': '높음', 'warn': '중간', 'info': '낮음'}[lv] }}</span></td>
+      <td class="nowrap"><b>{% if x.sec %}<a href="#{{ x.sec }}">{{ x.what }}</a>{% else %}{{ x.what }}{% endif %}</b></td>
+      <td>{{ x.detail }}</td></tr>
+    {% endfor %}{% endfor %}
+  </table>
+</section>
+{% else %}{{ issues([]) }}{% endif %}
+
+<div class="cols">
+  <section>
+    <h2 id="sec-spec">스펙</h2>
+    <dl class="kv">
+      <dt>계정</dt><dd>{{ d.account }} <span class="muted">{{ d.account_id }}</span></dd>
+      {% if d.kind == 'VM' %}
+      <dt>vCenter</dt><dd>{{ d.vcenter }}</dd>
+      <dt>위치</dt><dd>{{ d.datacenter or '-' }} / {{ d.vm_cluster or '-' }} / {{ d.esxi_host or '-' }} <span class="muted small">(데이터센터 / 클러스터 / ESXi)</span></dd>
+      <dt>VM ID</dt><dd class="mono">{{ d.id }}</dd>
+      <dt>게스트 OS</dt><dd>{{ d.os or '-' }}</dd>
+      <dt>VMware Tools</dt><dd>{% if d.tools_ok %}<span class="ok-text">동작 중</span>{% else %}<span class="warn-text">응답 없음</span> <span class="muted small">(IP·호스트명·OS 를 알 수 없음)</span>{% endif %}</dd>
+      {% else %}
+      <dt>리전 / AZ</dt><dd>{{ d.region }} / {{ d.az or '-' }}</dd>
+      <dt>식별자</dt><dd class="mono">{{ d.id }}</dd>
+      {% if ali %}
+      <dt>클라우드</dt><dd>알리바바 클라우드{% if d.resource_group %} <span class="muted small">리소스 그룹 {{ d.resource_group }}</span>{% endif %}</dd>
+      <dt>과금</dt><dd>{{ {'Prepaid': '구독(선불)', 'PrePaid': '구독(선불)', 'PrePay': '구독(선불)', 'Postpaid': '종량제', 'PostPaid': '종량제', 'PostPay': '종량제'}.get(d.pay_type, d.pay_type or '-') }}
+        {% if d.expire_time %} · 만료 {{ d.expire_time|dt }} <span class="muted">({{ days_until(d.expire_time) }}일)</span>{% endif %}</dd>
+      {% else %}
+      <dt>ARN</dt><dd class="mono small">{{ d.arn }}</dd>
+      {% endif %}
+      {% endif %}
+      <dt>엔진</dt><dd>{{ d.engine }} {{ d.engine_version }}{% if d.port and d.extra_engines %} <span class="muted">(포트 {{ d.port }})</span>{% endif %}
+        {%- for x in d.extra_engines or [] %}<br>{{ x.engine }} {{ x.version }} <span class="muted">(포트 {{ x.port }})</span>{% endfor %}</dd>
+      <dt>클래스 / 타입</dt><dd>{{ d['class'] or '-' }} {% if d.spec and d.kind != 'VM' %}<span class="muted">({{ d.spec }})</span>{% endif %}</dd>
+      <dt>스토리지</dt><dd>{{ d.storage or '-' }}</dd>
+      {% if d.kind != 'VM' %}
+      <dt>Multi-AZ</dt><dd>{{ d.multi_az|yn }}</dd>
+      <dt>암호화</dt><dd>{{ d.encrypted|yn }}</dd>
+      <dt>삭제 방지</dt><dd>{{ d.deletion_protection|yn }}</dd>
+      {% endif %}
+      {% if ali and d.kind != 'ECS' %}
+      <dt>유지관리 시간</dt><dd>{{ d.maintenance_window or '-' }} <span class="muted small">(UTC)</span></dd>
+      <dt>백업</dt><dd>{% if d.backup_retention is not none %}보관 {{ d.backup_retention }}일{% else %}-{% endif %}{% if d.backup_window %} · {{ d.backup_window }} <span class="muted small">(UTC)</span>{% endif %}</dd>
+      {% elif d.kind not in ('EC2', 'VM', 'ECS') %}
+      <dt>유지관리 창</dt><dd>{{ d.maintenance_window|window }} <span class="muted small">KST</span></dd>
+      {% endif %}
+      {% if d.ca_cert %}<dt>CA 인증서</dt><dd>{{ d.ca_cert }}{% if d.ca_valid_till %} <span class="muted">(만료 {{ d.ca_valid_till.strftime('%Y-%m-%d') }}, {{ days_until(d.ca_valid_till) }}일)</span>{% endif %}</dd>{% endif %}
+      {% if d.kind != 'VM' and not ali %}<dt>파라미터 그룹</dt><dd>{{ d.parameter_group or '-' }}{% if d.parameter_status and d.parameter_status != 'in-sync' %} <span class="warn-text">({{ d.parameter_status }})</span>{% endif %}</dd>{% endif %}
+      {% if d.kind not in ('EC2', 'VM') and not ali %}
+      <dt>옵션 그룹</dt><dd>{{ d.option_groups|join(', ') if d.option_groups else ('(인스턴스 단위)' if d.role == 'cluster' else '-') }}</dd>
+      <dt>마스터 사용자 이름</dt><dd class="mono">{{ d.master_username or '-' }}</dd>
+      <dt>용량 예약 (RI)</dt>
+      <dd>{% if d.reserved %}
+            <span class="{{ 'ok-text' if d.reserved.status == '적용' else 'warn-text' }}">{{ d.reserved.status }}</span>
+            {% if d.reserved.detail %}<span class="muted small">({{ d.reserved.detail }})</span>{% endif %}
+            {% for r in d.reserved.ris %}<br><span class="small">{{ r.id }} · {{ r['class'] }} × {{ r.count }}{{ ' · Multi-AZ' if r.multi_az }} · {{ r.offering }}{% if r.end %} · 만료 {{ r.end.strftime('%Y-%m-%d') }} ({{ days_until(r.end) }}일){% endif %}</span>{% endfor %}
+          {% elif d.role == 'cluster' %}<span class="muted">(멤버 인스턴스 단위)</span>
+          {% else %}<span class="muted">-</span>{% endif %}</dd>
+      {% endif %}
+      <dt>생성</dt><dd>{{ d.created|dt }}</dd>
+      {% if d.match %}<dt>DB 판단 근거</dt><dd>{{ d.match }}</dd>{% endif %}
+      {% if d.engine_source %}<dt>엔진 판단 근거</dt><dd>{{ d.engine_source }}</dd>{% endif %}
+      {% if d.members %}<dt>멤버</dt><dd>{{ d.members|join('<br>'|safe) }}</dd>{% endif %}
+    </dl>
+  </section>
+  <section>
+    <h2 id="sec-net">네트워크</h2>
+    <dl class="kv">
+      <dt>엔드포인트</dt><dd class="mono">{{ d.endpoint or '-' }}{% if d.port %}:{{ d.port }}{% endif %}</dd>
+      {% if d.reader_endpoint %}<dt>리더 엔드포인트</dt><dd class="mono">{{ d.reader_endpoint }}</dd>{% endif %}
+      {% if d.extra_endpoints %}<dt>커스텀 엔드포인트</dt><dd class="mono">{{ d.extra_endpoints|join('<br>'|safe) }}</dd>{% endif %}
+      {% if d.private_ip %}<dt>{{ 'IP' if d.kind == 'VM' else 'Private IP' }}</dt><dd class="mono">{{ d.private_ip }}</dd>{% endif %}
+      {% if d.public_ip %}<dt>Public IP</dt><dd class="mono">{{ d.public_ip }}</dd>{% endif %}
+      {% if d.kind != 'VM' %}
+      <dt>퍼블릭 액세스</dt><dd>{{ d.public|yn }}</dd>
+      <dt>VPC</dt><dd>{{ d.vpc_id or '-' }} <span class="muted">{{ d.vpc_name }}</span></dd>
+      {% if d.subnet_group %}<dt>서브넷 그룹</dt><dd>{{ d.subnet_group }}</dd>{% endif %}
+      <dt>서브넷</dt><dd class="small">{{ d.subnets|join('<br>'|safe) or '-' }}</dd>
+      {% if ali and d.kind != 'ECS' %}
+      <dt>IP 화이트리스트</dt><dd class="small mono">{% for ip in d.whitelist %}<span class="{{ 'bad-text' if ip in ('0.0.0.0', '0.0.0.0/0') }}">{{ ip }}</span>{{ ', ' if not loop.last }}{% else %}<span class="muted">(없음 — 접속 불가)</span>{% endfor %}</dd>
+      {% else %}
+      <dt>보안 그룹</dt><dd class="small">{{ d.security_groups|join('<br>'|safe) or '-' }}</dd>
+      {% endif %}
+      {% endif %}
+      <dt>접속 검사</dt>
+      <dd>{% for r in net %}<span class="muted small">{{ net_locs.get(r.loc, r.loc) }}</span>
+            <span class="badge {{ r.verdict_cls }}">{{ r.verdict_text }}</span>
+            <span class="muted small">{{ r.what }} {{ r.ip or r.host }}:{{ r.port }}{% if r.ms %} · {{ r.ms }} ms{% endif %}</span><br>
+          {% else %}<a href="{{ url_for('network') }}">접속 검사 실행</a>{% endfor %}
+          {% if net %}<span class="muted small">검사 {{ net_at|ago }} · <a href="{{ url_for('network') }}">상세</a></span>{% endif %}</dd>
+    </dl>
+
+    <h2 id="sec-dom">내부 도메인 (Route 53)</h2>
+    {% if domains %}
+    <table class="grid small">
+      <tr><th>레코드</th><th>유형</th><th>호스팅 영역 (계정)</th><th>해석 경로</th></tr>
+      {% for x in domains %}
+      <tr><td class="mono">{{ x.name }}</td><td>{{ x.rtype }}</td><td>{{ x.zone }} <span class="muted">({{ x.zone_account }})</span></td>
+        <td class="mono small">{{ x.chain|join(' → ') }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="warn-text">연결된 내부 도메인이 없습니다.</p>{% endif %}
+  </section>
+</div>
+
+{% if d.kind not in ('EC2', 'VM') and not ali %}
+<div class="cols3">
+  <section>
+    <h2>스토리지</h2>
+    <dl class="kv">
+      <dt>스토리지 유형</dt><dd>{{ d.storage_type or ('aurora (표준)' if d.kind == 'Aurora' else '-') }}</dd>
+      {% if d.allocated_storage %}<dt>할당 스토리지</dt><dd>{{ d.allocated_storage }} GiB</dd>{% endif %}
+      <dt>프로비저닝 IOPS</dt><dd>{{ d.iops or '-' }}</dd>
+      <dt>스토리지 처리량</dt><dd>{{ (d.storage_throughput ~ ' MiB/s') if d.storage_throughput else '-' }}</dd>
+      <dt>스토리지 자동 조정</dt>
+      <dd>{% if d.storage_autoscaling is none %}<span class="muted">{{ '자동 확장 (Aurora/DocDB)' if d.kind in ('Aurora', 'DocDB', 'Neptune') else '-' }}</span>
+          {% else %}{{ '사용' if d.storage_autoscaling else '사용 안 함' }}{% endif %}</dd>
+      <dt>최대 스토리지 임계값</dt><dd>{{ (d.max_storage ~ ' GiB') if d.max_storage else '-' }}</dd>
+      <dt>스토리지 암호화</dt><dd>{{ d.encrypted|yn }}</dd>
+    </dl>
+  </section>
+  <section>
+    <h2>모니터링</h2>
+    <dl class="kv">
+      <dt>모니터링 유형</dt><dd>{% if d.db_insights_mode %}Database Insights - {{ {'standard': '표준', 'advanced': '고급'}.get(d.db_insights_mode, d.db_insights_mode) }}{% else %}-{% endif %}</dd>
+      <dt>데이터베이스 카운터 지표</dt><dd>{% if d.pi_enabled is none %}-{% else %}Performance Insights {{ '사용' if d.pi_enabled else '사용 안 함' }}{% endif %}</dd>
+      <dt>보존 기간</dt><dd>{{ pi_days(d.pi_retention) if d.pi_enabled else '-' }}</dd>
+      <dt>향상된 모니터링</dt><dd>{% if d.monitoring_interval is none %}-{% elif d.monitoring_interval %}사용 <span class="muted">({{ d.monitoring_interval }}초 간격)</span>{% else %}사용 안 함{% endif %}</dd>
+      <dt>IAM DB 인증</dt><dd>{{ d.iam_auth|yn }}</dd>
+    </dl>
+  </section>
+  <section>
+    <h2 id="sec-backup">백업 · 스냅샷</h2>
+    <dl class="kv">
+      {% if d.cluster_id %}
+      <dt>백업</dt><dd class="muted">클러스터 단위 — {% if cluster %}{{ db_link(cluster) }}{% else %}{{ d.cluster_id }}{% endif %} 에서 확인</dd>
+      <dt>마이너 버전 자동 업그레이드</dt><dd>{{ d.auto_minor_upgrade|yn }}</dd>
+      {% else %}
+      <dt>마이너 버전 자동 업그레이드</dt><dd>{{ d.auto_minor_upgrade|yn }}</dd>
+      <dt>자동 백업</dt><dd>{% if d.auto_backup %}사용 <span class="muted">({{ d.backup_retention }}일 보관)</span>{% else %}<span class="warn-text">사용 안 함</span>{% endif %}</dd>
+      <dt>백업 기간</dt><dd>{{ d.backup_window|window }} <span class="muted small">KST</span></dd>
+      <dt>가장 이른 복원 가능 시간</dt><dd>{{ d.earliest_restorable|dt }}</dd>
+      <dt>최근 복원 가능 시간</dt><dd>{{ d.latest_restorable|dt }}</dd>
+      <dt>스냅샷</dt><dd>자동 {{ d.snap_auto or 0 }}개 · 수동 {{ d.snap_manual or 0 }}개{% if d.snap_latest %} <span class="muted">(최근 {{ d.snap_latest|dt }})</span>{% endif %}</dd>
+      <dt>스냅샷에 태그 복사</dt><dd>{{ d.copy_tags_to_snapshot|yn }}</dd>
+      {% endif %}
+    </dl>
+  </section>
+</div>
+
+{% if d.snapshots %}
+<details class="snaps"><summary>스냅샷 목록 <span class="muted small">최근 {{ d.snapshots|length }}개</span></summary>
+<table class="grid small">
+  <thead><tr><th>{{ term('snapshot') }}</th><th>유형</th><th>상태</th><th>생성</th><th class="num">크기(GiB)</th><th>엔진 버전</th><th>{{ term('encrypted') }}</th></tr></thead>
+  {% for x in d.snapshots %}
+  <tr><td class="mono">{{ x.id }}</td><td>{{ {'automated': '자동', 'manual': '수동', 'shared': '공유', 'awsbackup': 'AWS Backup'}.get(x.type, x.type) }}</td>
+    <td>{{ badge(x.status) }}</td><td class="nowrap">{{ x.created|dt }}</td><td class="num">{{ x.size or '-' }}</td>
+    <td>{{ x.engine_version or '-' }}</td><td>{{ x.encrypted|yn }}</td></tr>
+  {% endfor %}
+</table>
+</details>
+{% endif %}
+{% endif %}
+
+{% if ali %}
+<p class="muted small">알리바바 클라우드 DB 의 지표(CloudMonitor)와 로그(SLS · 슬로우 로그)는 아직 지원하지 않습니다.</p>
+{% elif d.kind != 'VM' %}
+<h2>메트릭</h2>
+<div class="range-bar">
+  <span class="seg" id="mrange">
+    {% for h, t in ranges %}<a href="#" data-h="{{ h }}" class="{{ 'on' if h == 6 }}">{{ t }}</a>{% endfor %}
+  </span>
+  <span class="muted small" id="mmeta"></span>
+</div>
+<div id="mnotes"></div>
+<div class="chart-grid" id="mgrid"><div class="loading">불러오는 중...</div></div>
+
+<h2 id="sec-logs">CloudWatch 로그</h2>
+<p class="small">로그 내보내기 설정: {{ d.log_exports|join(', ') if d.log_exports else '없음' }}</p>
+{% if log_groups %}
+<table class="grid">
+  <tr><th>로그 그룹</th><th>유형</th><th>보관 기간</th><th class="num">용량</th><th>{{ term('spec') }}</th><th>KMS</th><th>생성</th></tr>
+  {% for g in log_groups %}
+  <tr><td>{{ log_link(g) }}</td><td>{{ g.log_type }}</td><td>{{ retention(g.retention_days) }}</td>
+    <td class="num">{{ g.stored_bytes|bytes }}</td><td>{{ g.log_class }}</td><td>{{ g.kms|yn }}</td><td>{{ g.created|dt }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="warn-text">연결된 로그 그룹이 없습니다.</p>{% endif %}
+{% endif %}
+
+<h2 id="sec-elb">로드밸런서 (ELB) <span class="muted small">{{ d.elb|length }}</span></h2>
+{% if d.elb %}
+<div class="scroll">
+<table class="grid small">
+  <thead><tr><th>로드밸런서</th><th>유형</th><th>Scheme</th><th>리스너</th><th>대상 그룹</th><th>대상</th><th>포트</th><th>헬스</th><th>DNS</th></tr></thead>
+  {% for x in d.elb %}
+  <tr><td class="nowrap"><a href="{{ url_for('elb') }}?{{ qs(show=None) }}#{{ x.account }}-{{ x.lb_name }}">{{ x.lb_name }}</a></td>
+    <td>{{ x.lb_type }}</td>
+    <td>{% if x.scheme == 'internet-facing' %}<span class="warn-text">인터넷 공개</span>{% else %}{{ x.scheme or '-' }}{% endif %}</td>
+    <td class="mono">{{ x.listeners|join(', ') or '-' }}</td>
+    <td class="nowrap">{{ x.tg_name or '-' }}</td>
+    <td class="mono">{{ x.target }} <span class="muted">({{ x.target_type }})</span></td>
+    <td>{{ x.port or '-' }}</td>
+    <td>{{ badge(x.health) }}{% if x.reason %} <span class="muted">{{ x.reason }}</span>{% endif %}</td>
+    <td class="mono clip" title="{{ x.dns }}">{{ x.dns }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}<p class="muted">이 DB 를 대상으로 하는 로드밸런서가 없습니다.</p>{% endif %}
+
+{% if d.dms_endpoints %}
+{% set lams = d.lambdas + (cluster.lambdas if cluster else []) %}
+{% if lams %}
+<h2>이 DB 를 사용하는 Lambda <span class="muted small">{{ lams|length }}</span></h2>
+<table class="grid small">
+  <tr><th>함수</th><th>근거</th><th>런타임</th><th class="num">호출 24h</th><th class="num">오류 24h</th><th>{{ term('vpc') }}</th></tr>
+  {% for f in lams %}{% set l = f.db_links|selectattr('db_key', 'in', [d.key, cluster.key if cluster else ''])|first %}
+  <tr><td class="mono"><a href="{{ url_for('lambdas') }}#{{ f.name }}">{{ f.name }}</a> <span class="muted">{{ f.account }} / {{ f.region }}</span></td>
+    <td>{{ l.via|join(', ') if l else '-' }}</td>
+    <td>{% if f.runtime_status == 'deprecated' %}<span class="cat cat-bad">{{ f.runtime }}</span>{% elif f.runtime_status == 'ending' %}<span class="cat cat-warn">{{ f.runtime }}</span>{% else %}{{ f.runtime }}{% endif %}</td>
+    <td class="num">{{ f.invocations if f.invocations is not none else '?' }}</td>
+    <td class="num">{% if f.errors %}<span class="bad-text">{{ f.errors }}</span>{% else %}{{ f.errors if f.errors is not none else '?' }}{% endif %}</td>
+    <td class="small">{{ f.vpc_id or '-' }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>이 DB 를 사용하는 DMS 엔드포인트</h2>
+<table class="grid small">
+  <tr><th>{{ term('endpoint') }}</th><th>유형</th><th>엔진</th><th>서버</th><th>계정/리전</th></tr>
+  {% for e in d.dms_endpoints %}
+  <tr><td>{{ e.id }}</td><td>{{ e.endpoint_type }}</td><td>{{ e.engine }}</td><td class="mono">{{ e.server }}:{{ e.port }}</td>
+    <td>{{ e.account }} / {{ e.region }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if related %}
+<h2>관련 리소스</h2>
+<ul>{% for x in related %}<li>{{ kind(x.kind) }} {{ db_link(x) }} <span class="muted">{{ x.role }} · {{ x['class'] }}</span> {{ badge(x.status) }}</li>{% endfor %}</ul>
+{% endif %}
+
+<h2 id="sec-ver">버전 · 보안 패치</h2>
+{% if ver %}
+<dl class="kv">
+  <dt>판정</dt><dd><span class="badge {{ ver.verdict_cls }}">{{ ver.verdict_text }}</span>{% if d.cluster_id %} <span class="muted small">(클러스터 기준)</span>{% endif %}</dd>
+  <dt>현재 버전</dt><dd>{{ ver.engine }} {{ ver.version }}</dd>
+  {% if ver.aws.latest_minor %}<dt>최신 마이너</dt><dd>{{ ver.aws.latest_minor }} <span class="muted">(올라갈 수 있는 마이너 {{ ver.aws.minors|length }}개)</span></dd>{% endif %}
+  {% if ver.aws.major_families %}<dt>메이저 업그레이드</dt><dd>{{ ver.aws.major_families|join(', ') }}</dd>{% endif %}
+  {% if ver.life.standard_end %}<dt>표준 지원 종료</dt><dd>{{ ver.life.standard_end.strftime('%Y-%m-%d') }} <span class="muted">({{ days_until(ver.life.standard_end) }}일)</span>
+    {% if ver.life.extended_end %} · 연장 지원(추가 요금) ~{{ ver.life.extended_end.strftime('%Y-%m-%d') }}{% endif %}</dd>{% endif %}
+  <dt>CVE (NVD)</dt><dd>{% if ver.nvd and ver.nvd.counts is defined %}
+      {% if ver.nvd.kev %}<span class="cat cat-bad">실제 악용 {{ ver.nvd.kev }}</span>{% endif %}
+      <span class="cat cat-bad">Critical {{ ver.nvd.counts.CRITICAL }}</span><span class="cat cat-warn">High {{ ver.nvd.counts.HIGH }}</span><span class="cat">Medium {{ ver.nvd.counts.MEDIUM }}</span>
+      <a href="{{ url_for('versions') }}#cve-{{ ver.engine }}-{{ ver.version }}">목록</a>
+    {% elif ver.cpe %}<span class="muted">조회 대기 중</span>{% else %}<span class="muted">{{ ver.note or '-' }}</span>{% endif %}
+    {% if ver.cpe and ver.note %}<br><span class="muted small">{{ ver.note }}</span>{% endif %}</dd>
+  {% if ver.reasons %}<dt>근거</dt><dd class="small">{{ ver.reasons|join('<br>'|safe) }}</dd>{% endif %}
+</dl>
+{% else %}<p class="muted small"><a href="{{ url_for('versions') }}">보안취약점 화면</a>을 한 번 열면 여기에 표시됩니다.</p>{% endif %}
+
+<h2 id="sec-events">이벤트 <span class="muted small">최근 14일 · {{ d.events|length }}건</span></h2>
+{% if d.kind == 'VM' or ali %}<p class="muted small">{{ '알리바바 클라우드 DB' if ali else '사내 VM' }} 은 AWS 이벤트 대상이 아닙니다.</p>
+{% elif d.kind == 'EC2' %}<p class="muted small">EC2 의 예약 이벤트는 아래 '대기 중인 유지관리'에 표시됩니다. 상태 변화(중지·시작 등)는 CloudTrail 권한이 있어야 볼 수 있습니다.</p>
+{% elif d.events %}
+<div class="scroll" style="max-height: 320px">
+<table class="grid small">
+  <thead><tr><th>시각</th><th>소스 유형</th><th>범주</th><th>메시지</th></tr></thead>
+  {% for e in d.events %}
+  <tr class="{{ 'ev-bad' if e.categories|select('in', BAD_CATS)|list else ('ev-warn' if e.categories|select('in', WARN_CATS)|list) }}">
+    <td class="nowrap">{{ e.date|dt }}</td><td class="nowrap">{{ e.source_type }}</td>
+    <td class="nowrap">{% for c in e.categories %}<span class="cat {{ 'cat-bad' if c in BAD_CATS else ('cat-warn' if c in WARN_CATS else '') }}">{{ c }}</span>{% endfor %}</td>
+    <td>{{ e.message }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}<p class="muted">없음</p>{% endif %}
+
+<h2 id="sec-subs">이벤트 구독</h2>
+{% set all_subs = d.subs + cluster_subs %}
+{% if d.kind == 'VM' or ali %}<p class="muted small">{{ '알리바바 클라우드 DB' if ali else '사내 VM' }} 은 AWS 이벤트 구독 대상이 아닙니다.</p>
+{% elif d.kind == 'EC2' %}<p class="muted small">EC2 는 이벤트 구독 대신 EventBridge 규칙으로 알림을 받습니다. <a href="{{ url_for('events', tab='subs') }}">이벤트 구독 화면</a>에서 확인하세요.</p>
+{% elif all_subs %}
+<table class="grid small">
+  <thead><tr><th>구독</th><th>적용 단위</th><th>범주</th><th>SNS 토픽</th><th>수신처</th></tr></thead>
+  {% for s in all_subs %}
+  <tr><td class="nowrap">{{ s.id }}</td><td class="nowrap">{{ s.source_type }}{% if s in cluster_subs and s not in d.subs %} <span class="muted">(클러스터)</span>{% endif %}</td>
+    <td>{% for c in s.categories %}<span class="cat">{{ c }}</span>{% else %}<span class="muted">(전체)</span>{% endfor %}</td>
+    <td class="mono">{{ s.topic.split(':')[-1] }}</td>
+    <td>{% for r in s.receivers %}{{ r }}<br>{% else %}<span class="muted">-</span>{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="warn-text">이 DB 를 대상으로 하는 이벤트 구독이 없습니다. 장애·페일오버 알림을 받지 못할 수 있습니다.</p>{% endif %}
+
+<h2 id="sec-maint">대기 중인 유지관리 <span class="muted small">{{ mts|length }}</span></h2>
+{% if mts %}
+<table class="grid small">
+  <tr><th>대상</th><th>작업</th><th>설명</th><th>적용 예정</th><th>자동 적용</th><th>강제 적용</th></tr>
+  {% for m in mts %}<tr><td>{{ m.resource }}</td><td><b>{{ m.action }}</b></td><td>{{ m.description }}</td>
+    <td class="nowrap">{{ m.current_apply|dt }}</td><td class="nowrap">{{ m.auto_applied_after|dt }}</td><td class="nowrap">{{ m.forced_apply|dt }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">없음</p>{% endif %}
+
+<h2 id="sec-recs">AWS 권장사항 (활성) <span class="muted small">{{ rcs|length }}</span></h2>
+{% if rcs %}
+<table class="grid small">
+  <tr><th>심각도</th><th>권장사항</th><th>감지 내용</th><th>조치</th></tr>
+  {% for r in rcs %}<tr><td><span class="sev sev-{{ r.severity }}">{{ r.severity }}</span></td><td><b>{{ rec_types.get(r.type, r.type) }}</b></td>
+    <td>{{ r.detection|md }}</td><td>{{ r.recommendation }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">없음</p>{% endif %}
+
+<h2>변경 이력</h2>
+{% if hist %}
+<table class="grid small">
+  <tr><th>감지 시각</th><th>구분</th><th>항목</th><th>이전</th><th>이후</th></tr>
+  {% for c in hist %}
+  <tr><td class="nowrap">{{ c.ts|dt }}</td>
+    <td><span class="chg {{ c.change }}">{{ {'created': '신규', 'deleted': '삭제', 'modified': '변경'}[c.change] }}</span></td>
+    <td>{{ c.field_label or '-' }}</td><td class="old">{{ c.old or '' }}</td><td class="new">{{ c.new or '' }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">기록된 변경이 없습니다.</p>{% endif %}
+
+{% if d.tags %}
+<h2>태그</h2>
+<dl class="kv small">{% for k, v in d.tags|dictsort %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+{% endif %}
+
+<details><summary>원본 API 응답 (JSON)</summary><pre class="code">{{ raw }}</pre></details>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+(function () {
+  const key = {{ d.key|tojson }}, tz = {{ tz_off }};
+  const grid = document.getElementById("mgrid"), meta = document.getElementById("mmeta"), notes = document.getElementById("mnotes");
+  let last = null;
+  function draw() {
+    if (!last) return;
+    grid.innerHTML = "";
+    for (const c of last.charts) {
+      const box = document.createElement("div");
+      grid.appendChild(box);
+      DBCharts.render(box, c, { start: last.start, end: last.end, period: last.period, tzOffsetMin: tz });
+    }
+  }
+  function load(h) {
+    grid.innerHTML = '<div class="loading">불러오는 중...</div>';
+    fetch(`{{ url_for('api_metrics') }}?key=${encodeURIComponent(key)}&hours=${h}`)
+      .then(r => r.json())
+      .then(j => {
+        if (j.error) { grid.innerHTML = `<div class="alert">${j.error}</div>`; return; }
+        last = j;
+        meta.textContent = `집계 간격 ${j.period >= 3600 ? j.period / 3600 + "시간" : j.period / 60 + "분"} · CloudWatch`;
+        notes.innerHTML = j.notes.map(n => `<p class="muted small">${n}</p>`).join("");
+        draw();
+      })
+      .catch(e => grid.innerHTML = `<div class="alert">${e}</div>`);
+  }
+  document.querySelectorAll("#mrange a").forEach(a => a.addEventListener("click", e => {
+    e.preventDefault();
+    document.querySelectorAll("#mrange a").forEach(x => x.classList.remove("on"));
+    a.classList.add("on");
+    load(a.dataset.h);
+  }));
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(draw, 200); });
+  load(6);
+})();
+</script>
+{% endblock %}

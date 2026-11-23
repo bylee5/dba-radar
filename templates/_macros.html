@@ -1,0 +1,99 @@
+{# 상태: 클라우드마다 다른 값(available · Running · poweredOn …)을 통일된 한글로, 원래 값은 마우스를 올리면 #}
+{% macro badge(status) -%}
+{%- set t = status_text(status) -%}
+<span class="badge {{ status_class(status) }}"{% if status and t != status %} title="원래 상태: {{ status }}"{% endif %}>{{ t or '-' }}</span>
+{%- endmacro %}
+
+{% set KIND_TEXT = {'AliRDS': 'Ali RDS', 'AliMongo': 'Ali MongoDB', 'PolarDB': 'PolarDB', 'ECS': 'ECS'} %}
+{# 유형은 제품 이름 그대로, 마우스를 올리면 통일 분류 (관리형 DB · 클러스터 · 서버 설치형) #}
+{% set KIND_TIP = {'RDS': 'AWS · 관리형 DB', 'Aurora': 'AWS · 관리형 DB (클러스터)', 'DocDB': 'AWS · 관리형 DB (DocumentDB)',
+                   'Neptune': 'AWS · 관리형 DB (Neptune)', 'EC2': 'AWS · 서버 설치형 DB (EC2 인스턴스)',
+                   'AliRDS': '알리바바 · 관리형 DB (ApsaraDB RDS)', 'PolarDB': '알리바바 · 관리형 DB (클러스터)',
+                   'AliMongo': '알리바바 · 관리형 DB (ApsaraDB for MongoDB)', 'ECS': '알리바바 · 서버 설치형 DB (ECS 인스턴스)',
+                   'VM': '사내 · 서버 설치형 DB (VMware VM)'} %}
+{% macro kind(k) -%}
+<span class="kind k-{{ k|lower }}{{ ' k-ali' if k in KIND_TEXT }}" title="{{ KIND_TIP.get(k, '') }}">{{ KIND_TEXT.get(k, k) }}</span>
+{%- endmacro %}
+
+{% macro db_link(d) -%}
+<a href="{{ url_for('db_detail', key=d.key) }}">{{ d.label }}</a>
+{%- if (d.kind in ('EC2', 'ECS') or d.cloud == 'ali') and d.label != d.id %} <span class="muted small">{{ d.id }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro log_link(g, text=None) -%}
+<a href="{{ url_for('log_view', acct=g.account, rgn=g.region, group=g.name) }}">{{ text or g.name }}</a>
+{%- endmacro %}
+
+{% macro retention(days) -%}
+<span class="{{ 'warn-text' if not days }}">{{ days|retention }}</span>
+{%- endmacro %}
+
+{% macro toolbar(table_id, placeholder='검색...') -%}
+<div class="toolbar">
+  <input type="search" class="tsearch" data-table="{{ table_id }}" placeholder="{{ placeholder }}">
+  <span class="muted small tcount" data-table="{{ table_id }}"></span>
+  <button type="button" class="btn ghost small" data-csv="{{ table_id }}">CSV</button>
+</div>
+{%- endmacro %}
+
+{# 화면 상단 이슈 요약. items: [{'lv': 'bad'|'warn'|'info', 'label': ..., 'n': 건수, 'href': 링크, 'tip': 설명}]
+   n 이 0·None 인 항목은 숨기고, 심각한 것(bad → warn → info) 순서로 보여줌. 하나도 없으면 '이상 없음' 한 줄 #}
+{% macro issues(items, ok='확인이 필요한 항목이 없습니다') -%}
+{%- set shown = items|selectattr('n')|list %}
+{%- set worst = 'bad' if shown|selectattr('lv', 'equalto', 'bad')|list else ('warn' if shown|selectattr('lv', 'equalto', 'warn')|list else ('info' if shown else 'clean')) %}
+<div class="issues lv-{{ worst }}">
+  {%- if shown %}<span class="issues-title">확인 필요</span>
+  {%- for lv in ('bad', 'warn', 'info') %}{% for it in shown if it.lv == lv %}
+  {%- if it.href %}<a class="issue i-{{ lv }}" href="{{ it.href }}"{% if it.tip %} title="{{ it.tip }}"{% endif %}>{{ it.label }} <b>{{ it.n }}</b></a>
+  {%- else %}<span class="issue i-{{ lv }}"{% if it.tip %} title="{{ it.tip }}"{% endif %}>{{ it.label }} <b>{{ it.n }}</b></span>{% endif %}
+  {%- endfor %}{% endfor %}
+  {%- else %}<span class="issues-title">✓ {{ ok }}</span>{% endif %}
+</div>
+{%- endmacro %}
+
+{# 긴 화면 설명은 접어서 이슈가 먼저 보이게 #}
+{% macro explain(title='화면 설명') -%}
+<details class="help"><summary>ⓘ {{ title }}</summary><div class="muted small">{{ caller() }}</div></details>
+{%- endmacro %}
+
+{# 데이터 조회 시각: 백그라운드 수집기가 캐시에 넣은 시각 (데이터셋별, 계정·리전마다 다를 수 있음) #}
+{% set DS_LABEL = {'ali_rds': '알리바바 RDS', 'ali_polardb': 'PolarDB', 'ali_mongo': '알리바바 MongoDB',
+                   'ali_ecs': '알리바바 ECS DB·보안그룹', 'ali_partial': '알리바바 세부 조회', 'ali_dts': '알리바바 DTS',
+                   'rds': 'RDS·Aurora·DocDB', 'ec2': 'EC2 설치형 DB', 'vm': 'VM DB (vCenter)', 'route53': 'Route 53',
+                   'logs': 'CloudWatch 로그 그룹', 'dms': 'DMS', 'dmsm': 'DMS 메트릭', 'maint': '유지관리', 'recs': '권장사항',
+                   'elb': 'ELB', 'events': '이벤트', 'subs': '이벤트 구독', 'sg': '보안그룹', 's3': 'S3', 'lambda': 'Lambda'} %}
+{% macro fetched(snap, keys, label='조회') -%}
+{%- set ds = snap.ds_at or {} -%}
+{%- set per = snap.ds_period or {} -%}
+{%- set have = keys|select('in', ds)|list -%}
+{%- if have -%}
+{%- set ts = [] %}{% for k in have %}{% set _ = ts.append(ds[k].min) %}{% endfor -%}
+{%- set ps = [] %}{% for k in have if per.get(k) %}{% set _ = ps.append(per[k]) %}{% endfor -%}
+<span class="fetched" title="데이터를 AWS 에서 조회한 시각 (가장 오래된 것 기준) · 자동 갱신 주기{{ '\n' }}
+{%- for k in have %}{{ '\n' }}· {{ DS_LABEL.get(k, k) }}: {{ ds[k].min|dt }}{% if (ds[k].max - ds[k].min).total_seconds() > 60 %} ~ {{ ds[k].max|dt }}{% endif %} ({{ ds[k].n }}개 계정·리전){% if per.get(k) %} · {{ per[k]|dur }}마다{% endif %}{% if (snap.ds_note or {}).get(k) %} ({{ snap.ds_note[k] }}){% endif %}{% endfor %}
+{%- if ps %}{{ '\n\n' }}백그라운드 수집기가 주기마다 자동 갱신 · [새로고침] 으로 즉시 갱신{{ '\n' }}DB 관련 리소스가 없는 리전은 {{ snap.idle_age|dur }}마다 확인{% else %}{{ '\n\n' }}자동 갱신 꺼짐 (수집기 미동작) · [새로고침] 으로 갱신{% endif %}">⟳ {{ label }} {{ ts|min|ago }}
+{%- if ps %} <span class="period">· {{ ps|min|dur }}{% if ps|max != ps|min %}~{{ ps|max|dur }}{% endif %} 주기</span>{% endif %}</span>
+{%- endif %}
+{%- endmacro %}
+
+{# 화면을 열 때 AWS 에서 바로 조회하는 데이터 (캐시 없음) #}
+{% macro live_at(what='이 화면을 열 때 AWS 에서 바로 조회') -%}
+<span class="fetched live" title="{{ what }}">● 실시간 조회 {{ now()|dt }}</span>
+{%- endmacro %}
+
+{# 백그라운드 작업 결과의 시각 (분석·검사 등) #}
+{% macro done_at(at, label, how='', period=none) -%}
+{%- set tail %}{% if period %} <span class="period">· {{ period|dur }} 주기</span>{% endif %}{% endset -%}
+{%- set why = ('\n' ~ how if how else '') ~ ('\n' ~ period|dur ~ '마다 자동 갱신' if period else '') -%}
+{%- if at %}<span class="fetched" title="{{ label }} 시각 {{ at|dt }}{{ why }}">⟳ {{ label }} {{ at|ago }}{{ tail }}</span>
+{%- else %}<span class="fetched" title="{{ why|trim }}">⟳ {{ label }} 전{{ tail }}</span>{% endif %}
+{%- endmacro %}
+
+{# 실시간 화면 자동 갱신 (주기마다 화면을 다시 불러옴 · 브라우저에 주기 기억) #}
+{% macro autorefresh(key, default=60, off_reason='') -%}
+{%- if off_reason %}<span class="autoref off" title="{{ off_reason }}">자동 갱신 없음</span>
+{%- else %}<span class="autoref" data-autoref="{{ key }}" data-default="{{ default }}" title="이 화면을 주기마다 다시 조회합니다 (탭이 보이지 않거나 글자를 선택 중이면 잠시 미룸)">자동 갱신
+  <select>{% for v, t in [(0, '끄기'), (30, '30초'), (60, '1분'), (300, '5분')] %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+  <span class="ar-left"></span></span>
+{%- endif %}
+{%- endmacro %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind as kbadge, toolbar, explain, fetched, live_at %}
+{% block title %}메트릭 비교{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  {% for k, (t, u) in metrics.items() %}<a href="?{{ qs(metric=k) }}" class="{{ 'on' if metric == k }}">{{ t.split(' (')[0] }}</a>{% endfor %}
+</span>
+<span class="seg">
+  {% for h, t in ranges %}<a href="?{{ qs(hours=h|string) }}" class="{{ 'on' if hours == h }}">{{ t }}</a>{% endfor %}
+</span>
+<span class="seg">
+  <a href="?{{ qs(kind=None) }}" class="{{ 'on' if not kind }}">전체</a>
+  {% for k in kinds %}<a href="?{{ qs(kind=k) }}" class="{{ 'on' if kind == k }}">{{ k }}</a>{% endfor %}
+</span>
+{% endblock %}
+{% block content %}
+<h1>메트릭 비교 <span class="muted small">{{ metrics[metric][0] }} · 인스턴스 {{ rows|length }}개</span> {{ live_at('메트릭은 화면을 열 때 CloudWatch 에서 바로 조회 (DB 목록은 백그라운드 수집 결과)') }}</h1>
+{% call explain() %}<p>여러 DB 를 같은 지표로 비교합니다. 그래프에는 기간 중 <b>최대값이 큰 상위 8개</b>만 그리고, 전체 목록은 아래 표에 있습니다.
+  DB 별 상세 지표(메모리, 디스크, 지연시간 등)는 각 DB 상세 화면에서 볼 수 있습니다.
+  {% if metric == 'conn' %}EC2 DB 는 연결 수 지표가 없어 제외됩니다.{% endif %} 표는 최대값이 큰 순입니다.</p>{% endcall %}
+{% for e in metric_errors %}<div class="alert small">{{ e }}</div>{% endfor %}
+
+<div id="cmp"></div>
+
+<h2>전체 목록</h2>
+{{ toolbar('mt') }}
+<div class="scroll">
+<table class="grid sortable" id="mt">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th class="num">평균</th><th class="num">최대</th><th class="num">최근</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.account }}</td><td>{{ r.region }}</td><td>{{ kbadge(r.kind) }}</td>
+    <td class="nowrap"><a href="{{ url_for('db_detail', key=r.key) }}">{{ r.name }}</a></td>
+    <td class="num" data-v="{{ r.avg if r.avg is not none else -1 }}">{{ mfmt(r.avg, unit) }}</td>
+    <td class="num" data-v="{{ r.max if r.max is not none else -1 }}">{{ mfmt(r.max, unit) }}</td>
+    <td class="num" data-v="{{ r['last'] if r['last'] is not none else -1 }}">{{ mfmt(r['last'], unit) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+(function () {
+  const chart = {{ chart|tojson }}, opts = {{ opts|tojson }};
+  const box = document.getElementById("cmp");
+  const draw = () => DBCharts.render(box, chart, opts);
+  draw();
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(draw, 200); });
+})();
+</script>
+{% endblock %}

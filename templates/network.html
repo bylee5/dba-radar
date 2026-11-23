@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind as kbadge, db_link, toolbar, issues, explain, fetched, done_at %}
+{% block title %}접속 검사{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(kind=None) }}" class="{{ 'on' if not kind }}">전체</a>
+  {% for k in kinds %}<a href="?{{ qs(kind=k) }}" class="{{ 'on' if kind == k }}">{{ k }}</a>{% endfor %}
+</span>
+{% endblock %}
+{% macro rcell(c, tag='') -%}
+{%- if c and c.reach != 'skip' %}<span title="{{ c.title }}">{% if tag %}<span class="rc-tag">{{ tag }}</span> {% endif %}<span class="{{ c.cls }}-text"><b>{{ c.icon }}</b> {{ c.label }}</span>
+  {%- if not c.measured %} <i class="muted">예상</i>{% elif c.ms %} <span class="muted">{{ c.ms|round|int }}ms</span>{% endif %}
+  {%- if c.detail %}<br><span class="muted">{{ c.detail }}</span>{% endif %}</span>
+{%- elif tag %}<span class="rc-tag">{{ tag }}</span> <span class="muted">-</span>{% else %}<span class="muted">-</span>{% endif %}
+{%- endmacro %}
+{% macro vbadge(r) -%}
+<span class="badge {{ r.verdict_cls }}" title="{{ r.action }}">{{ r.verdict_text }}</span>
+{%- endmacro %}
+{% block content %}
+<h1>접속 검사 <span class="muted small">검사 위치 → 각 DB</span> {{ fetched(snap, ['sg', 'rds', 'ec2']) }} {{ done_at(net_last, '검사', '이 서버의 직접 검사는 화면을 열 때 주기보다 오래됐으면 백그라운드로 다시 검사 · 에이전트 결과는 업로드할 때 갱신', net_ttl) }}</h1>
+{% if msg %}<div class="{{ 'alert' if '실패' in msg else 'at-banner' }}">{{ msg }}</div>{% endif %}
+{% set items = [] %}
+{% if cur %}
+  {% for v, (t, cls) in VERDICTS.items() if cls in ('bad', 'warn') and counts.get(v) %}
+  {% set _ = items.append({'lv': cls, 'label': t, 'n': counts[v], 'href': '?' ~ qs(v=None if verdict == v else v)}) %}{% endfor %}
+{% else %}
+  {% set _ = items.append({'lv': 'bad', 'label': '인터넷 노출', 'n': todo|selectattr('verdict', 'equalto', 'exposed')|list|length, 'href': '?' ~ qs(only='todo')}) %}
+  {% set _ = items.append({'lv': 'bad', 'label': '조치 필요 DB', 'n': matrix|selectattr('todo')|list|length if only != 'todo' else matrix|length, 'href': '?' ~ qs(only=None if only == 'todo' else 'todo')}) %}
+{% endif %}
+{% set _ = items.append({'lv': 'info', 'label': '방화벽 · 보안그룹 오픈 요청 목록', 'n': todo|length, 'href': '#fw-list'}) %}
+{{ issues(items, '조치가 필요한 접속 문제가 없습니다') }}
+
+{# ---------------------------------------------------------------- 검사 위치 카드 #}
+<section class="cards loc-cards">
+  {% if evals|length > 1 %}
+  <a class="card {{ 'on' if not cur }}" href="?{{ qs(loc=None, v=None) }}">
+    <div class="card-label">위치별 비교</div>
+    <div class="card-num">{{ evals|length }}<span class="muted small"> 곳</span></div>
+    <div class="small">조치 필요 {% set ns = namespace(n=0) %}{% for e in evals %}{% set ns.n = ns.n + e.todo|length %}{% endfor %}<b class="{{ 'bad-text' if ns.n }}">{{ ns.n }}</b>건</div>
+  </a>
+  {% endif %}
+  {% for e in evals %}{% set l = e.loc %}
+  <a class="card {{ 'on' if cur and cur.loc.id == l.id }}" href="?{{ qs(loc=l.id, v=None) }}">
+    <div class="card-label"><span class="loc-type t-{{ l.type }}">{{ l.type_text }}</span>{% if l.name != l.type_text %} {{ l.name }}{% endif %}</div>
+    <div class="small">
+      {% if e.raw %}<span class="ok-text">실측</span> {{ e.raw.at|ago }}{% if e.raw.via == 'agent' %} <span class="muted">(에이전트)</span>{% endif %}
+      {% elif l.mode == 'local' %}<span class="muted">검사 전</span>
+      {% else %}<span class="warn-text">규칙 분석만</span> <span class="muted">— 실측 결과 없음</span>{% endif %}
+    </div>
+    <div class="small loc-counts">
+      {% set good = (e.counts.get('ok', 0) + e.counts.get('blocked', 0) + e.counts.get('pred_ok', 0)) %}
+      <span class="ok-text">정상 {{ good }}</span>
+      {% if e.todo %} · <span class="bad-text">조치 {{ e.todo|length }}</span>{% endif %}
+      {% if e.counts.get('exposed') %} · <span class="bad-text">노출 {{ e.counts.exposed }}</span>{% endif %}
+      {% if e.counts.get('internal') %} · <span class="warn-text">사내망 접속 {{ e.counts.internal }}</span>{% endif %}
+      {% if e.counts.get('path') %} · <span class="warn-text">실측 필요 {{ e.counts.path }}</span>{% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% if evals|length == 1 and evals[0].loc.id == 'local' %}
+<p class="muted small">검사 위치가 이 서버 하나뿐입니다. 인터넷 PC · 폐쇄망 VDI · EC2 모니터링 서버를 함께 보려면
+  <code>config.yaml</code> 의 <code>network.locations</code> 에 위치를 등록하세요 (<code>config.example.yaml</code> 참고).</p>
+{% endif %}
+
+{% if cur %}{% set l = cur.loc %}
+{# ---------------------------------------------------------------- 위치 상세 #}
+<div class="cols">
+  <section>
+    <h2>{{ l.name }} <span class="loc-type t-{{ l.type }}">{{ l.type_text }}</span></h2>
+    <dl class="kv">
+      <dt>결과 얻는 방법</dt><dd>{{ l.mode_text }}</dd>
+      <dt>출발지 (보안그룹 판정 기준)</dt>
+      <dd class="mono">{{ cur.sources|join(', ') or '-' }} <span class="muted small">· {{ cur.source_from }}</span></dd>
+      {% if l.type == 'ec2' %}
+      <dt>EC2</dt><dd class="small">{{ l.account or '-' }} / {{ l.region or '-' }} · {{ l.instance_id or '-' }}{% if l.instance_name %} ({{ l.instance_name }}){% endif %}<br>
+        VPC <span class="mono">{{ l.vpc_id or '-' }}</span> · 보안그룹 <span class="mono">{{ l.security_groups|join(', ') or '-' }}</span>
+        {% if l.resolve_error %}<br><span class="warn-text">인스턴스 조회 실패: {{ l.resolve_error }}</span>{% endif %}</dd>
+      {% endif %}
+      <dt>실측 결과</dt>
+      <dd>{% if cur.raw %}{{ cur.raw.at|dt }} <span class="muted small">({{ cur.raw.at|ago }}{% if cur.raw.hostname %} · {{ cur.raw.hostname }}{% endif %}{% if cur.raw.local_ips %} · {{ cur.raw.local_ips|join(', ') }}{% endif %} · {{ cur.measured }}건 반영)</span>
+        {% else %}<span class="muted">없음 — 보안그룹·경로 규칙으로 예상 판정만 표시합니다.</span>{% endif %}
+        {% if l.mode == 'local' %}
+        <form method="post" action="{{ url_for('network_run') }}" style="display:inline">
+          <input type="hidden" name="next" value="{{ request.full_path }}"><button class="btn small" {{ 'disabled' if net_running }}>{{ '검사 중…' if net_running else '다시 검사' }}</button></form>
+        {% if net_running %}<span class="muted small">백그라운드에서 검사 중입니다. 잠시 후 새로고침하면 반영됩니다.</span>{% endif %}
+        {% elif cur.raw %}
+        <form method="post" action="{{ url_for('network_clear') }}" style="display:inline" onsubmit="return confirm('이 위치의 실측 결과를 지울까요?')">
+          <input type="hidden" name="loc" value="{{ l.id }}"><button class="btn small">결과 지우기</button></form>
+        {% endif %}</dd>
+    </dl>
+    {% if l.note %}<p class="small">{{ l.note }}</p>{% endif %}
+  </section>
+  <section>
+    {% call explain('판정 기준 · 실측 결과 올리기') %}
+    <h2>판정 기준</h2>
+    {% if l.type == 'internet' %}
+    <p class="small">인터넷 PC 에서는 DB 에 <b>접속되지 않는 것이 정상</b>입니다. 퍼블릭 엔드포인트로 접속되면 <span class="bad-text">인터넷 노출</span>,
+      사설 주소로 접속되면(인터넷 PC 망 → VPN/전용선 → AWS) <span class="warn-text">사내망 경로로 접속됨</span>으로 나눠 표시합니다 — 후자는 인터넷 노출은 아니지만 망분리 정책상 열려 있어도 되는지 확인이 필요합니다.
+      실측이 없으면 퍼블릭 엔드포인트(PubliclyAccessible)이면서 보안그룹이 출구 공인 IP(또는 0.0.0.0/0)를 허용하는 DB 를 노출로 봅니다.</p>
+    {% if not l.source_cidrs %}<p class="small warn-text">출구 공인 IP(<code>source_cidrs</code>)가 없어 0.0.0.0/0 처럼 전체 허용 규칙만 판정합니다.</p>{% endif %}
+    {% elif l.type == 'ec2' %}
+    <p class="small">EC2 에서는 DB 에 <b>접속돼야 정상</b>입니다. 같은 VPC 면 보안그룹만, 다른 VPC·리전이면 피어링/TGW 라우팅과 NACL 도 필요합니다.
+      보안그룹은 출발지 IP 와 <b>보안그룹 참조</b>(EC2 의 보안그룹을 소스로 지정)를 모두 인정합니다. 사내 VM 은 DX/VPN 과 사내 방화벽을 거칩니다.</p>
+    {% else %}
+    <p class="small">폐쇄망 VDI 에서는 DB 에 <b>접속돼야 정상</b>입니다. AWS DB 는 사내 방화벽 → VPN/전용선 → 보안그룹을 거치고, 사내 VM 은 사내 방화벽만 거칩니다.
+      AWS 에서 보이는 출발지가 VDI IP 와 다르면(NAT 등) <code>source_cidrs</code> 에 실제 대역을 넣어야 보안그룹 판정이 정확합니다.</p>
+    {% endif %}
+    {% if l.mode != 'local' %}
+    <h2>실측 결과 올리기</h2>
+    <ol class="small steps">
+      <li><a href="{{ url_for('network_targets', loc=l.id) }}">대상 목록 내려받기</a> (<code>netcheck-targets-{{ l.id }}.json</code>, DB 호스트·포트만 포함)
+        와 에이전트 스크립트
+        {% if l.type == 'ec2' %}<a href="{{ url_for('network_agent', name='netcheck_agent.py') }}">netcheck_agent.py</a> (Python 3, AL2023 기본 설치)
+        {% else %}<a href="{{ url_for('network_agent', name='netcheck_agent.ps1') }}">netcheck_agent.ps1</a> (Windows PowerShell)
+          또는 <a href="{{ url_for('network_agent', name='netcheck_agent.py') }}">netcheck_agent.py</a>{% endif %} 를 {{ l.name }} 로 옮깁니다.</li>
+      <li>{{ l.name }} 에서 실행:<br>
+        {% if l.type == 'ec2' %}<code>python3 netcheck_agent.py --targets netcheck-targets-{{ l.id }}.json --out netcheck-result-{{ l.id }}.json</code>
+        {% else %}<code>powershell -ExecutionPolicy Bypass -File netcheck_agent.ps1 -Targets netcheck-targets-{{ l.id }}.json -Out netcheck-result-{{ l.id }}.json</code>{% endif %}</li>
+      <li>만들어진 결과 파일을 업로드:
+        <form method="post" action="{{ url_for('network_upload') }}" enctype="multipart/form-data" style="display:inline">
+          <input type="hidden" name="loc" value="{{ l.id }}"><input type="file" name="file" accept=".json,application/json" required>
+          <button class="btn small">업로드</button></form></li>
+    </ol>
+    <p class="muted small">{{ l.name }} 에서 이 서버로 직접 접속할 수 있으면 파일 대신
+      <code>python3 netcheck_agent.py --server http://&lt;DBA Radar 주소&gt; --location {{ l.id }}</code> 로 바로 올릴 수 있습니다
+      (서버와 에이전트 모두 환경변수 <code>DBARADAR_AGENT_TOKEN</code> 필요{% if not agent_token %} — 현재 서버에 설정되지 않음{% endif %}).
+      {% if l.type == 'internet' %}대상 목록에는 사내 DB 주소가 들어 있으니 망간 자료 전송 규정에 맞게 옮기세요.{% endif %}</p>
+    {% endif %}
+    {% endcall %}
+  </section>
+</div>
+
+<div class="summary-row">
+  <a class="cat {{ 'on' if not verdict }}" href="?{{ qs(v=None) }}">전체 <b>{{ counts.values()|sum }}</b></a>
+  {% for v, (t, cls) in VERDICTS.items() %}{% if counts.get(v) %}
+  <a class="cat {{ 'cat-bad' if cls == 'bad' else ('cat-warn' if cls == 'warn' else '') }} {{ 'on' if verdict == v }}" href="?{{ qs(v=v) }}">{{ t }} <b>{{ counts[v] }}</b></a>
+  {% endif %}{% endfor %}
+</div>
+
+{{ toolbar('net', 'DB, IP, 엔드포인트, 판정 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="net">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>대상</th><th>호스트</th><th>IP</th><th class="num">포트</th>
+    <th>경로</th><th>연결 결과</th><th>{{ term('acl', '접근 허용 규칙 판정') }}</th><th>판정</th><th>필요한 조치</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr class="{{ 'member' if r.cluster_id }}">
+    <td class="nowrap">{{ r.account }}</td><td class="nowrap">{{ r.region }}</td><td>{{ kbadge(r.kind) }}</td>
+    <td class="nowrap">{{ db_link(snap.db_by_key[r.key]) if r.key in snap.db_by_key else r.label }}{% if r.public %} <span class="cat cat-warn" title="퍼블릭 액세스 가능 (PubliclyAccessible)">퍼블릭</span>{% endif %}</td>
+    <td class="small nowrap">{{ r.what }}</td>
+    <td class="mono small nowrap" title="{{ r.host }}">{{ r.host|truncate(42, True, '…') }}</td>
+    <td class="mono small nowrap">{{ r.ip or '-' }}{% if r.ip and not r.ip_private %} <span class="muted" title="RFC1918 사설 대역(10/8, 172.16/12, 192.168/16)이 아닌 주소">비사설 대역</span>{% endif %}</td>
+    <td class="num">{{ r.port or '-' }}{% if r.svc == 'ssh' %}<br><span class="muted small" title="{{ r.port_src }}">{{ r.port_src.split(' (')[0] }}</span>{% elif r.port and r.port_src in ('엔진 추정', '보안그룹 추정') %}<br><span class="muted small">{{ r.port_src }}</span>{% endif %}</td>
+    <td class="small nowrap {{ 'muted' if r.path == 'none' }}">{{ r.path_text }}</td>
+    <td class="small nowrap" data-v="{{ r.ms if r.ms is not none else 99999 }}">
+      {% if r.status == 'ok' %}<span class="ok-text">연결됨</span> <span class="muted">{{ r.ms }} ms</span>
+      {% elif r.status == 'timeout' %}<span class="bad-text">시간 초과</span>
+      {% elif r.status == 'refused' %}<span class="warn-text">연결 거부</span>
+      {% elif r.status == 'dns' %}<span class="warn-text">DNS 실패</span>
+      {% elif r.status == 'route' %}<span class="bad-text">경로 없음</span>
+      {% elif r.status == 'skip' %}<span class="muted">-</span>
+      {% else %}<span class="muted" title="실측 결과 없음">실측 없음</span>{% endif %}
+      {% if r.error and r.status != 'ok' %}<br><span class="muted" title="{{ r.error }}">{{ r.error|truncate(40) }}</span>{% endif %}</td>
+    <td class="small nowrap">
+      {% if r.sg.result == 'yes' %}<span class="ok-text" title="{{ r.sg.matched|join('
+') }}">허용</span> <span class="muted" title="{{ r.sg.matched|join('
+') }}">{{ r.sg.matched[0].split(' (')[0] }}{% if r.sg.matched|length > 1 %} 외 {{ r.sg.matched|length - 1 }}{% endif %}</span>
+      {% elif r.sg.result == 'no' %}<span class="{{ 'ok-text' if cur.loc.type == 'internet' else 'bad-text' }}">허용 규칙 없음</span>
+      {% elif r.sg.result == 'unknown' %}<span class="warn-text">확인 필요</span><span class="muted" title="{{ r.sg.unknown|join('
+') }}"> {{ r.sg.unknown[0] }}</span>
+      {% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="nowrap">{{ vbadge(r) }}</td>
+    <td class="small" style="min-width: 320px">{{ r.action or '' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+{# ---------------------------------------------------------------- 위치별 비교 #}
+<h2>위치별 접속 유무 <span class="muted small">{{ matrix|length }}개</span></h2>
+{% call explain('표 보는 방법') %}<p>DB·EC2·VM 마다 <code>network.locations</code> 의 각 위치에서 접속되는지 한 칸으로 보여줍니다.
+  EC2 는 DB 포트와 함께 <b>SSH</b> 접속(운영 Linux 18231 · 운영 Windows 18230 · 개발 18181)도 검사합니다.
+  <span class="ok-text">초록</span>이 정상입니다 — 폐쇄망 VDI·EC2 는 <b>접속</b>, 인터넷 PC 는 <b>차단</b>이 정상입니다.
+  <i>예상</i>은 실측 결과가 없어 보안그룹·경로로 추정한 값이고, 클러스터처럼 엔드포인트가 여러 개면 묶어서 판정합니다(칸에 마우스를 올리면 엔드포인트별 상세). 조치가 필요한 행이 위에 옵니다.</p>{% endcall %}
+<div class="summary-row">
+  <a class="cat {{ 'on' if not only }}" href="?{{ qs(only=None) }}">전체</a>
+  <a class="cat cat-bad {{ 'on' if only == 'todo' }}" href="?{{ qs(only='todo') }}">조치 필요가 있는 것만</a>
+  <span class="small muted reach-legend">● 접속 · ✕ 불가 · ○ 차단 · ◐ 일부 · ? 미확인</span>
+</div>
+{% for title, items in sections %}
+<h2>{{ title }} <span class="muted small">{{ items|length }}</span></h2>
+{{ toolbar('netm' ~ loop.index, '이름, 계정, IP 검색...') }}
+<div class="scroll">
+<table class="grid sortable small reach" id="netm{{ loop.index }}">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>{{ 'DB' if loop.first and 'DB' in title else '서버' }}</th><th>주소</th><th class="num">포트</th>
+    {% for e in evals %}<th class="nowrap loc-col"><a href="?{{ qs(loc=e.loc.id, only=None) }}">{{ e.loc.name }}</a><br>
+      <span class="muted">{{ e.loc.type_text if e.loc.name != e.loc.type_text else '' }}{{ ' · 실측' if e.raw else ' · 예상' }}</span></th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for g in items %}{% set t = g.t %}
+  <tr class="{{ 'member' if t.cluster_id }}">
+    <td class="nowrap">{{ t.account }}</td><td class="nowrap">{{ t.region }}</td><td>{{ kbadge(t.kind) }}</td>
+    <td class="nowrap">{{ db_link(snap.db_by_key[t.key]) if t.key in snap.db_by_key else t.label }}{% if t.public %} <span class="cat cat-warn" title="퍼블릭 액세스 가능">퍼블릭</span>{% endif %}
+      {%- if g.ssh %}<br><span class="muted small" title="{{ g.ssh.port_src }}">{{ '운영' if g.ssh.env == 'prod' else '개발' }} · {{ 'Windows' if g.ssh.os == 'windows' else 'Linux' }}</span>{% endif %}</td>
+    <td class="mono nowrap" title="{% for (h, p), w in g.targets.items() %}{{ w }}: {{ h }}:{{ p }}&#10;{% endfor %}">
+      {%- set first = g.targets|list|first %}{{ (first[0] if t.kind in ('EC2', 'VM') else first[0].split('.')[0]) }}{% if g.targets|length > 1 %} <span class="muted">외 {{ g.targets|length - 1 }}</span>{% endif %}</td>
+    <td class="num nowrap">{{ t.port or '-' }}{% if g.ssh %}<br><span class="muted" title="{{ g.ssh.port_src }}">SSH {{ g.ssh.port }}</span>{% endif %}</td>
+    {% for e in evals %}{% set c = g.cells.get(e.loc.id) %}
+    <td class="nowrap reach-cell" data-v="{{ {'yes': 0, 'partial': 1, 'no': 2, 'unk': 3, 'skip': 4}[c.reach] if c else 5 }}">
+      {%- if g.ssh %}{{ rcell(c, 'DB') }}<br>{{ rcell(g.ssh_cells.get(e.loc.id), 'SSH') }}{% else %}{{ rcell(c) }}{% endif %}</td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p class="muted">대상이 없습니다.</p>{% endfor %}
+{% endif %}
+
+<h2 id="fw-list">방화벽 · 보안그룹 오픈 요청 목록 <span class="muted small">{{ todo|length }}건</span></h2>
+<p class="muted small">조치가 필요한 대상만 모았습니다. CSV 로 내려받아 네트워크·보안 담당자에게 요청할 때 쓸 수 있습니다.
+  RDS 는 장애 조치 시 IP 가 바뀔 수 있으므로 사내 방화벽은 해당 서브넷 대역으로 여는 것이 안전합니다.
+  인터넷 노출 항목은 여는 것이 아니라 <b>막아야</b> 하는 항목입니다.</p>
+{% if todo %}
+{% set locname = {} %}{% for e in evals %}{% set _ = locname.update({e.loc.id: e.loc.name}) %}{% endfor %}
+{% set locsrc = {} %}{% for e in evals %}{% set _ = locsrc.update({e.loc.id: e.sources|join(', ')}) %}{% endfor %}
+{{ toolbar('fw', '검색...') }}
+<div class="scroll">
+<table class="grid sortable small" id="fw">
+  <thead><tr><th>검사 위치</th><th>구분</th><th>출발지</th><th>목적지 IP</th><th>목적지 호스트</th><th>포트</th><th>프로토콜</th><th>계정</th><th>리전</th><th>{{ term('vpc') }}</th><th>DB</th><th>{{ term('acl') }}</th><th>조치</th></tr></thead>
+  <tbody>
+  {% for r in todo %}
+  <tr><td class="nowrap">{{ locname.get(r.loc, r.loc) }}</td>
+    <td class="nowrap">{{ {'sg': 'AWS 보안그룹', 'fw': '방화벽/경로', 'fw_sg?': '보안그룹+경로', 'route': '라우팅', 'dns': 'DNS', 'exposed': '인터넷 노출 차단', 'internal': '망분리 확인'}[r.verdict] }}</td>
+    <td class="mono nowrap">{{ locsrc.get(r.loc) or '-' }}</td><td class="mono nowrap">{{ r.ip or '-' }}</td><td class="mono">{{ r.host }}</td>
+    <td>{{ r.port }}</td><td>TCP</td><td class="nowrap">{{ r.account }}</td><td class="nowrap">{{ r.region }}</td><td class="nowrap">{{ r.vpc_id or '-' }}</td>
+    <td class="nowrap">{{ r.label }}</td><td class="mono nowrap">{{ r.sgs|join(', ') }}</td><td>{{ r.action }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p class="muted">없음</p>{% endif %}
+{% endblock %}

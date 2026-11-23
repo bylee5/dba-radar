@@ -1,0 +1,4 @@
+{% if denied %}
+<div class="notice small">권한이 없어 조회하지 못한 계정: {% for a, e in denied %}<b>{{ a }}</b>{{ ', ' if not loop.last }}{% endfor %}
+  — IAM 정책에 {{ perm }} 권한을 추가하세요 (<code>iam/dbaradar-readonly-policy.json</code>).</div>
+{% endif %}

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kind, db_link, toolbar, issues, explain, fetched %}
+{% block title %}유지관리{% endblock %}
+{% block content %}
+<h1>유지관리 {{ fetched(snap, ['maint']) }}</h1>
+{% set ns = namespace(d7=0, d30=0, ca30=0, ca90=0, noauto=0) %}
+{% for m in maint %}{% set dd = days_until(m.due) %}{% if dd is not none %}{% if dd <= 7 %}{% set ns.d7 = ns.d7 + 1 %}{% elif dd <= 30 %}{% set ns.d30 = ns.d30 + 1 %}{% endif %}{% endif %}{% endfor %}
+{% for d in windows %}{% set cd = days_until(d.ca_valid_till) %}{% if cd is not none %}{% if cd < 30 %}{% set ns.ca30 = ns.ca30 + 1 %}{% elif cd < 90 %}{% set ns.ca90 = ns.ca90 + 1 %}{% endif %}{% endif %}{% endfor %}
+{{ issues([
+  {'lv': 'bad', 'label': '7일 내 적용 (지난 일정 포함)', 'n': ns.d7, 'href': '#mt'},
+  {'lv': 'bad', 'label': 'CA 인증서 30일 내 만료', 'n': ns.ca30, 'href': '#win'},
+  {'lv': 'warn', 'label': '30일 내 적용', 'n': ns.d30, 'href': '#mt'},
+  {'lv': 'warn', 'label': 'CA 인증서 90일 내 만료', 'n': ns.ca90, 'href': '#win'},
+  {'lv': 'info', 'label': '일정 미정 대기 작업', 'n': maint|rejectattr('due')|list|length, 'href': '#mt'},
+], '30일 내 예정된 유지관리·인증서 만료가 없습니다') }}
+
+<h2>대기 중인 유지관리 작업 <span class="muted small">{{ maint|length }}건 · 가까운 일정 순</span></h2>
+{% call explain('일정 열 설명') %}<p>RDS / Aurora / DocumentDB 의 대기 작업(system-update, os-upgrade, db-upgrade, 인증서 교체 등)과 DB 로 식별된 EC2 의 예정 이벤트(재부팅, 리타이어 등)입니다.
+  <b>적용 예정</b> 은 다음 유지관리 창에서 적용될 시각, <b>자동 적용</b> 은 이 날짜 이후 유지관리 창에서 자동 적용, <b>강제 적용</b> 은 이 날짜에 강제로 적용됨을 뜻합니다.</p>{% endcall %}
+{{ toolbar('mt') }}
+<div class="scroll">
+<table class="grid sortable" id="mt">
+  <thead><tr><th>계정</th><th>리전</th><th>대상</th><th>작업</th><th>설명</th><th>가장 빠른 일정</th><th>적용 예정</th><th>자동 적용</th><th>강제 적용</th><th>Opt-in</th></tr></thead>
+  <tbody>
+  {% for m in maint %}
+  {% set dd = days_until(m.due) %}
+  <tr>
+    <td>{{ m.account }}</td><td>{{ m.region }}</td>
+    <td class="nowrap">{% if m.db_key %}<a href="{{ url_for('db_detail', key=m.db_key) }}">{{ m.db_label }}</a>{% else %}{{ m.resource }}{% endif %}
+      <span class="muted small">{{ m.source }} {{ m.resource_type }}</span></td>
+    <td class="nowrap"><b>{{ m.action }}</b></td>
+    <td class="small">{{ m.description }}</td>
+    <td class="nowrap {{ 'bad-text' if dd is not none and dd <= 7 else ('warn-text' if dd is not none and dd <= 30) }}" data-v="{{ m.due.isoformat() if m.due else '9999' }}">
+      {% if m.due %}{{ m.due|dt }}<br><span class="small">{{ 'D-' ~ dd if dd >= 0 else '지남' }}</span>{% else %}<span class="muted">미정</span>{% endif %}</td>
+    <td class="small nowrap">{{ m.current_apply|dt }}</td>
+    <td class="small nowrap">{{ m.auto_applied_after|dt }}</td>
+    <td class="small nowrap">{{ m.forced_apply|dt }}</td>
+    <td class="small">{{ m.opt_in or '-' }}</td>
+  </tr>
+  {% else %}<tr><td colspan="10" class="muted">대기 중인 유지관리 작업이 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>유지관리 · 백업 창 / 인증서 <span class="muted small">{{ windows|length }}</span></h2>
+<p class="muted small">AWS 에는 UTC 로 저장되어 있으며, 여기서는 한국시간(UTC+9)으로 변환해 표시합니다.</p>
+{{ toolbar('win') }}
+<div class="scroll">
+<table class="grid sortable" id="win">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th><th>{{ term('maint_window') ~ ' (KST)' }}</th><th>{{ term('backup_window') ~ ' (KST)' }}</th>
+    <th>자동 마이너 업그레이드</th><th>CA 인증서</th><th>인증서 만료</th><th class="num">대기 작업</th></tr></thead>
+  <tbody>
+  {% for d in windows %}
+  {% set cd = days_until(d.ca_valid_till) %}
+  <tr class="{{ 'member' if d.cluster_id }}">
+    <td>{{ d.account }}</td><td>{{ d.region }}</td>
+    <td>{{ kind(d.kind) }}{% if d.role == 'cluster' %} <span class="muted small">cluster</span>{% endif %}</td>
+    <td class="nowrap">{% if d.cluster_id %}<span class="muted">└ </span>{% endif %}{{ db_link(d) }}</td>
+    <td class="small nowrap">{{ d.engine }} {{ d.engine_version }}</td>
+    <td class="nowrap">{{ d.maintenance_window|window }}</td>
+    <td class="nowrap">{{ d.backup_window|window }}</td>
+    <td class="{{ 'warn-text' if d.auto_minor_upgrade is sameas false }}">{{ d.auto_minor_upgrade|yn }}</td>
+    <td class="small">{{ d.ca_cert or '-' }}</td>
+    <td class="nowrap {{ 'bad-text' if cd is not none and cd < 30 else ('warn-text' if cd is not none and cd < 90) }}">
+      {% if d.ca_valid_till %}{{ d.ca_valid_till.strftime('%Y-%m-%d') }} <span class="small muted">({{ cd }}일)</span>{% else %}-{% endif %}</td>
+    <td class="num {{ 'warn-text' if d.maint }}">{{ d.maint|length }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

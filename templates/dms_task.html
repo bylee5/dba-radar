@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, toolbar, issues, live_at, autorefresh %}
+{% block title %}{{ task.ReplicationTaskIdentifier or 'DMS 태스크' }}{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('replication', src='dms') }}">데이터 복제 · DMS</a> › {{ acct }} › {{ rgn }}{% if inst_id %} › <a href="{{ url_for('dms_instance', acct=acct, rgn=rgn, id=inst_id) }}">{{ inst_id }}</a>{% endif %}</p>
+{% if error %}<div class="alert">{{ error }}</div>{% endif %}
+{% if task %}
+<h1>{{ task.ReplicationTaskIdentifier }} {{ badge(task.Status) }} {{ live_at('태스크 상태·테이블 통계는 화면을 열 때 DMS API 에서 바로 조회') }} {{ autorefresh('dms_task', 60) }}</h1>
+{% set ns = namespace(err=0) %}{% for s in stats %}{% if status_class(s.TableState) == 'bad' %}{% set ns.err = ns.err + 1 %}{% endif %}{% endfor %}
+{{ issues([
+  {'lv': 'bad', 'label': '태스크 ' ~ task.Status, 'n': 1 if status_class(task.Status) == 'bad' else 0},
+  {'lv': 'bad', 'label': '오류 테이블', 'n': ns.err, 'href': '#ts'},
+  {'lv': 'warn', 'label': 'CloudWatch 로깅 꺼짐', 'n': 0 if log_group else 1},
+]) }}
+<dl class="kv">
+  <dt>유형</dt><dd>{{ task.MigrationType }}</dd>
+  <dt>ARN</dt><dd class="mono small">{{ task.ReplicationTaskArn }}</dd>
+  <dt>생성</dt><dd>{{ task.ReplicationTaskCreationDate|dt }}</dd>
+  {% if task.StopReason %}<dt>중지 사유</dt><dd>{{ task.StopReason }}</dd>{% endif %}
+  {% if task.LastFailureMessage %}<dt>마지막 오류</dt><dd class="bad-text">{{ task.LastFailureMessage }}</dd>{% endif %}
+  <dt>CloudWatch 로그</dt>
+  <dd>{% if log_group %}<a href="{{ url_for('log_view', acct=acct, rgn=rgn, group=log_group, stream=log_stream) }}">{{ log_group }} / {{ log_stream }}</a>
+      {% else %}<span class="warn-text">로깅 비활성화</span>{% endif %}</dd>
+</dl>
+{% else %}
+<h1>DMS 태스크 <span class="mono">{{ rid }}</span> {{ live_at() }} {{ autorefresh('dms_task', 60) }}</h1>
+<p class="muted small">DMS 조회 권한이 없어 태스크 이름·설정·테이블 통계는 볼 수 없습니다. CloudWatch 메트릭과 로그만 표시합니다.</p>
+<dl class="kv">
+  <dt>태스크 리소스 ID</dt><dd class="mono">{{ rid }}</dd>
+  <dt>복제 인스턴스</dt><dd>{{ inst_id or '-' }}</dd>
+  <dt>CloudWatch 로그</dt>
+  <dd>{% if log_group %}<a href="{{ url_for('log_view', acct=acct, rgn=rgn, group=log_group, stream=log_stream) }}">{{ log_group }} / {{ log_stream }}</a>{% else %}-{% endif %}</dd>
+</dl>
+{% endif %}
+
+{% if inst_id %}
+<h2>메트릭</h2>
+<div class="range-bar">
+  <span class="seg" id="mrange">{% for h, t in ranges %}<a href="#" data-h="{{ h }}" class="{{ 'on' if h == 6 }}">{{ t }}</a>{% endfor %}</span>
+  <span class="muted small" id="mmeta"></span>
+</div>
+<div id="mnotes"></div>
+<div class="chart-grid" id="mgrid"></div>
+{% endif %}
+
+{% include "_dms_events.html" %}
+
+{% if task %}
+<h2>테이블 통계 <span class="muted small">{{ stats|length }}</span></h2>
+{{ toolbar('ts') }}
+<div class="scroll">
+<table class="grid sortable" id="ts">
+  <thead><tr><th>스키마</th><th>테이블</th><th>상태</th><th class="num">Full Load 행</th><th class="num">Insert</th><th class="num">Update</th><th class="num">Delete</th><th>마지막 갱신</th></tr></thead>
+  <tbody>
+  {% for s in stats %}
+  <tr><td>{{ s.SchemaName }}</td><td>{{ s.TableName }}</td><td>{{ badge(s.TableState) }}</td>
+    <td class="num">{{ s.FullLoadRows }}</td><td class="num">{{ s.Inserts }}</td><td class="num">{{ s.Updates }}</td><td class="num">{{ s.Deletes }}</td>
+    <td class="small nowrap">{{ s.LastUpdateTime|dt }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<details><summary>태스크 설정 (ReplicationTaskSettings)</summary><pre class="code">{{ settings|tojson_pretty }}</pre></details>
+<details><summary>테이블 매핑</summary><pre class="code">{{ (task.TableMappings or '{}')|tojson_pretty }}</pre></details>
+{% endif %}
+
+{% if inst_id %}
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+DBCharts.panel({ grid: "mgrid", meta: "mmeta", notes: "mnotes", range: "mrange", tz: {{ tz_off }},
+  url: h => `{{ url_for('api_dms_metrics') }}?acct={{ acct|urlencode }}&rgn={{ rgn|urlencode }}&id={{ inst_id|urlencode }}&task={{ rid|urlencode }}&hours=${h}` });
+</script>
+{% endif %}
+{% endblock %}

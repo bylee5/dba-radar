@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, retention, toolbar, issues, fetched, live_at %}
+{% block title %}{{ it.id }}{% endblock %}
+{% block content %}
+{% set i = it.api %}
+<p class="crumb"><a href="{{ url_for('replication', src='dms') }}">데이터 복제 · DMS</a> › {{ it.account }} › {{ it.region }}</p>
+<h1>{{ it.id }} {% if i %}{{ badge(i.status) }}{% endif %} <span class="muted small">복제 인스턴스</span> {{ fetched(snap, ['dms', 'dmsm', 'logs']) }} {{ live_at('메트릭 차트는 화면을 열 때 CloudWatch 에서 바로 조회') }}</h1>
+{% set ns = namespace(bad=0) %}{% for x in tasks if x.task and status_class(x.task.status) == 'bad' %}{% set ns.bad = ns.bad + 1 %}{% endfor %}
+{{ issues([
+  {'lv': 'bad', 'label': '인스턴스 ' ~ (i.status if i else ''), 'n': 1 if i and status_class(i.status) == 'bad' else 0},
+  {'lv': 'bad', 'label': '오류 · 중지된 태스크', 'n': ns.bad, 'href': '#dt'},
+  {'lv': 'warn', 'label': '퍼블릭 액세스', 'n': 1 if i and i.public else 0},
+  {'lv': 'warn', 'label': '태스크 로그 그룹 없음 (로깅 꺼짐)', 'n': 0 if it.log_group else 1},
+]) }}
+<p class="muted small">정보 출처: {{ it.sources|join(', ') }}
+  {% if not i %} · DMS 조회 권한이 없어 CloudWatch 메트릭과 로그에서 찾은 정보만 표시합니다.{% endif %}</p>
+
+<div class="cols">
+  <section>
+    <h2>스펙</h2>
+    <dl class="kv">
+      {% if i %}
+      <dt>클래스</dt><dd>{{ i['class'] }}</dd>
+      <dt>엔진 버전</dt><dd>{{ i.engine_version }}</dd>
+      <dt>스토리지</dt><dd>{{ i.storage }} GiB</dd>
+      <dt>Multi-AZ</dt><dd>{{ i.multi_az|yn }}</dd>
+      <dt>퍼블릭 액세스</dt><dd class="{{ 'warn-text' if i.public }}">{{ i.public|yn }}</dd>
+      <dt>생성</dt><dd>{{ i.created|dt }}</dd>
+      {% else %}
+      <dt>클래스 등</dt><dd class="muted">DMS 권한 필요 (dms:DescribeReplicationInstances)</dd>
+      {% endif %}
+      <dt>태스크</dt><dd>{{ tasks|length }}개</dd>
+    </dl>
+  </section>
+  <section>
+    <h2>네트워크 · 로그</h2>
+    <dl class="kv">
+      {% if i %}
+      <dt>AZ</dt><dd>{{ i.az }}</dd>
+      <dt>VPC</dt><dd>{{ i.vpc_id }}</dd>
+      <dt>서브넷 그룹</dt><dd>{{ i.subnet_group }}</dd>
+      <dt>보안그룹</dt><dd>{{ i.security_groups|join(', ') }}</dd>
+      <dt>Private IP</dt><dd class="mono">{{ i.private_ips|join(', ') }}</dd>
+      {% endif %}
+      <dt>로그 그룹</dt>
+      <dd>{% if it.log_group %}<a href="{{ url_for('log_view', acct=it.account, rgn=it.region, group=it.log_group.name) }}">{{ it.log_group.name }}</a>
+          <span class="muted">· 보관 {{ retention(it.log_group.retention_days) }} · {{ it.log_group.stored_bytes|bytes }}</span>
+          {% else %}<span class="warn-text">없음 (태스크 로깅 꺼짐)</span>{% endif %}</dd>
+    </dl>
+  </section>
+</div>
+
+<h2>메트릭</h2>
+<div class="range-bar">
+  <span class="seg" id="mrange">{% for h, t in ranges %}<a href="#" data-h="{{ h }}" class="{{ 'on' if h == 6 }}">{{ t }}</a>{% endfor %}</span>
+  <span class="muted small" id="mmeta"></span>
+</div>
+<div id="mnotes"></div>
+<div class="chart-grid" id="mgrid"></div>
+
+<h2>태스크 <span class="muted small">{{ tasks|length }}</span></h2>
+<p class="muted small">DMS API, CloudWatch 메트릭(최근 2주 내 데이터가 있는 태스크), 로그 스트림에서 찾은 태스크를 합친 목록입니다.
+  {% if not i %}권한이 없어 이름 대신 태스크 리소스 ID 로 표시합니다.{% endif %}</p>
+{% if stream_error %}<p class="warn-text small">로그 스트림 조회 실패: {{ stream_error }}</p>{% endif %}
+{{ toolbar('dt', '태스크 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="dt">
+  <thead><tr><th>{{ term('rep_task') }}</th><th>리소스 ID</th><th>상태</th><th>유형</th><th>소스 → 타깃</th><th>메트릭</th><th>마지막 로그</th><th></th></tr></thead>
+  <tbody>
+  {% for x in tasks %}{% set t = x.task %}
+  <tr>
+    <td class="nowrap">{% if t %}<a href="{{ url_for('dms_task', acct=it.account, rgn=it.region, arn=t.arn) }}">{{ t.id }}</a>
+        {% else %}<a href="{{ url_for('dms_task', acct=it.account, rgn=it.region, rid=x.rid, inst=it.id) }}" class="mono">{{ x.rid }}</a>{% endif %}</td>
+    <td class="mono small">{{ x.rid }}</td>
+    <td>{{ badge(t.status) if t else '-' }}</td>
+    <td class="small">{{ t.migration_type if t else '-' }}</td>
+    <td class="small">{% if t %}{{ t.source }} → {{ t.target }}{% else %}-{% endif %}</td>
+    <td>{{ '있음' if x.metric else '-' }}</td>
+    <td class="small nowrap" data-v="{{ x.stream.last_event.timestamp() if x.stream and x.stream.last_event else 0 }}">{{ x.stream.last_event|dt if x.stream else '-' }}</td>
+    <td>{% if x.stream %}<a href="{{ url_for('log_view', acct=it.account, rgn=it.region, group=it.log_group.name, stream=x.stream.name) }}">로그 보기</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% include "_dms_events.html" %}
+
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+DBCharts.panel({ grid: "mgrid", meta: "mmeta", notes: "mnotes", range: "mrange", tz: {{ tz_off }},
+  url: h => `{{ url_for('api_dms_metrics') }}?acct={{ it.account|urlencode }}&rgn={{ it.region|urlencode }}&id={{ it.id|urlencode }}&hours=${h}` });
+</script>
+{% endblock %}

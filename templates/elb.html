@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, db_link, toolbar, issues, explain, fetched %}
+{% block title %}로드밸런서{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(show=None) }}" class="{{ 'on' if show != 'all' }}">DB 대상만</a>
+  <a href="?{{ qs(show='all') }}" class="{{ 'on' if show == 'all' }}">전체 대상 그룹</a>
+</span>
+{% endblock %}
+{% block content %}
+<h1>로드밸런서 (ELB) <span class="muted small">DB 를 대상으로 하는 LB {{ n_lb }}개 · DB {{ n_db }}개 · 전체 LB {{ n_all }}개</span> {{ fetched(snap, ['elb', 'rds']) }}</h1>
+{{ issues([
+  {'lv': 'bad', 'label': '헬스 체크 비정상 DB 대상', 'n': n_unhealthy, 'href': '#elbt'},
+  {'lv': 'bad', 'label': 'DB 를 대상으로 하는 인터넷 공개 LB', 'n': n_public, 'href': '#elbt'},
+], 'DB 대상 로드밸런서에 문제가 없습니다') }}
+{% call explain() %}<p>ALB · NLB · GWLB 의 대상 그룹과 Classic LB 의 등록 인스턴스를 DB 와 대조합니다.
+  대상이 <b>인스턴스</b>면 EC2 인스턴스 ID 로, <b>IP</b> 면 EC2 DB 의 Private IP 와 RDS 엔드포인트의 현재 IP 로 매칭합니다.
+  RDS 는 장애 조치 등으로 IP 가 바뀔 수 있으니 IP 대상 연결은 현재 시점 기준입니다.
+  한 행은 로드밸런서 1개 × 대상 그룹 1개입니다. 헬스 비정상·인터넷 공개 행이 위에 옵니다.</p>{% endcall %}
+{{ toolbar('elbt', 'LB, 대상 그룹, DB, DNS 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="elbt">
+  <thead><tr>
+    <th>계정</th><th>리전</th><th>로드밸런서</th><th>유형</th><th>Scheme</th><th>상태</th><th>리스너</th>
+    <th>대상 그룹</th><th>대상 유형</th><th>DB 대상</th><th class="num">대상 수</th><th>DNS</th>
+  </tr></thead>
+  <tbody>
+  {% for x in rows %}
+  <tr id="{{ x.account }}-{{ x.lb_name }}">
+    <td>{{ x.account }}</td><td>{{ x.region }}</td>
+    <td class="nowrap">{{ x.lb_name }}</td>
+    <td>{{ x.lb_type }}</td>
+    <td class="nowrap">{% if x.scheme == 'internet-facing' %}<span class="warn-text">인터넷 공개</span>{% else %}{{ x.scheme or '-' }}{% endif %}</td>
+    <td>{{ badge(x.lb_state) if x.lb_state else '-' }}</td>
+    <td class="mono small">{{ x.listeners|join('<br>'|safe) or '-' }}</td>
+    <td class="small nowrap">{{ x.tg_name or '-' }}{% if x.tg_port %} <span class="muted">{{ x.tg_protocol }}:{{ x.tg_port }}</span>{% endif %}</td>
+    <td class="small">{{ x.target_type }}</td>
+    <td class="small nowrap">
+      {% for t in x.db_targets %}{{ db_link(snap.db_by_key[t.db_key]) }} <span class="muted">:{{ t.port }}</span> {{ badge(t.health) }}<br>
+      {% else %}<span class="muted">-</span>{% endfor %}
+    </td>
+    <td class="num">{{ x.targets|length }}</td>
+    <td class="mono small clip" title="{{ x.dns }}">{{ x.dns }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if not rows %}<p class="muted">{{ 'DB 를 대상으로 하는 로드밸런서가 없습니다.' if show != 'all' else '로드밸런서가 없습니다.' }}</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind as kbadge, db_link, toolbar, issues, explain, fetched, done_at %}
+{% macro cve_chips(nv) -%}
+{%- if nv and nv.counts is defined -%}
+  {%- if nv.kev %}<span class="cat cat-bad" title="CISA 가 실제 공격에 악용 중이라고 확인한 취약점">실제 악용 {{ nv.kev }}</span>{% endif -%}
+  {%- if nv.counts.CRITICAL %}<span class="cat cat-bad">Critical {{ nv.counts.CRITICAL }}</span>{% endif -%}
+  {%- if nv.counts.HIGH %}<span class="cat cat-warn">High {{ nv.counts.HIGH }}</span>{% endif -%}
+  {%- if nv.counts.MEDIUM %}<span class="cat">Medium {{ nv.counts.MEDIUM }}</span>{% endif -%}
+  {%- if not nv.total %}<span class="ok-text">알려진 CVE 없음</span>{% endif -%}
+{%- elif nv and nv.error -%}<span class="warn-text" title="{{ nv.error }}">조회 실패</span>
+{%- else -%}<span class="muted">조회 대기</span>{%- endif -%}
+{%- endmacro %}
+{% block title %}보안취약점{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(kind=None) }}" class="{{ 'on' if not kind }}">전체</a>
+  {% for k in kinds %}<a href="?{{ qs(kind=k) }}" class="{{ 'on' if kind == k }}">{{ k }}</a>{% endfor %}
+</span>
+{% endblock %}
+{% block content %}
+<h1>보안취약점 <span class="muted small">DB {{ rows|length }}개 · 엔진 버전 {{ groups|length }}종</span> {{ fetched(snap, ['rds', 'ec2', 'vm']) }} {{ done_at(ver_at, '분석', 'DB 목록 기준으로 화면을 열 때 다시 분석 · AWS 엔진 버전 정보는 6시간, NVD 취약점 정보는 디스크 캐시 사용') }}</h1>
+{{ issues([
+  {'lv': 'bad', 'label': '긴급', 'n': counts.get('urgent'), 'href': '?' ~ qs(v=None if verdict == 'urgent' else 'urgent'), 'tip': '실제 악용 CVE · 치명 CVE · 지원 종료 · AWS 미제공 버전'},
+  {'lv': 'warn', 'label': '업그레이드 권장', 'n': counts.get('upgrade'), 'href': '?' ~ qs(v=None if verdict == 'upgrade' else 'upgrade')},
+  {'lv': 'info', 'label': '확인 불가', 'n': counts.get('unknown'), 'href': '?' ~ qs(v=None if verdict == 'unknown' else 'unknown')},
+], '모든 DB 가 최신 버전입니다') }}
+{% call explain('판정 기준') %}<p>AWS 가 제공하는 업그레이드 대상(같은 메이저의 최신 마이너, 메이저 업그레이드)과 메이저 버전의 표준·연장 지원 종료일,
+  그리고 NVD(미국 국가 취약점 DB)의 CVE 를 합쳐 판정합니다.
+  <b>긴급</b>: 실제 악용 중인 CVE·치명 CVE·지원 종료·AWS 미제공 버전 · <b>업그레이드 권장</b>: 더 새로운 마이너·높음 CVE·대기 중인 패치·지원 종료 임박.
+  CVE 는 오픈소스 엔진(MySQL·MariaDB·PostgreSQL·MongoDB)만 조회하며, Aurora 는 호환 버전 기준 참고값입니다(AWS 가 별도로 패치).
+  Oracle·SQL Server·DocumentDB 는 AWS 최신 버전 여부로 판단합니다.</p>{% endcall %}
+{% if data.nvd_enabled %}
+  {% if data.nvd_error %}<div class="notice small">NVD 조회 실패: {{ data.nvd_error }} — 인터넷(https://services.nvd.nist.gov)에 나갈 수 없으면 CVE 를 볼 수 없습니다. AWS 버전 판정은 계속 동작합니다.</div>
+  {% elif data.nvd_pending %}<div class="notice small">NVD 에서 CVE 를 조회하는 중입니다 (남은 {{ data.nvd_pending }}건{% if not data.nvd_keyed %}, API 키가 없어 30초에 5건씩{% endif %}). 잠시 후 새로고침하면 반영됩니다. 결과는 24시간 보관합니다.</div>{% endif %}
+{% else %}<div class="notice small">CVE 조회가 꺼져 있습니다 (<code>cve.enabled: false</code>).</div>{% endif %}
+
+<div class="summary-row">
+  <a class="cat {{ 'on' if not verdict }}" href="?{{ qs(v=None) }}">전체 <b>{{ counts.values()|sum }}</b></a>
+  {% for v, t, cls in [('urgent', '긴급', 'cat-bad'), ('upgrade', '업그레이드 권장', 'cat-warn'), ('ok', '최신', ''), ('unknown', '확인 불가', '')] %}
+  {% if counts.get(v) %}<a class="cat {{ cls }} {{ 'on' if verdict == v }}" href="?{{ qs(v=v) }}">{{ t }} <b>{{ counts[v] }}</b></a>{% endif %}{% endfor %}
+</div>
+
+<h2>엔진 버전별</h2>
+{{ toolbar('vg', '엔진, 버전 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="vg">
+  <thead><tr><th>판정</th><th>엔진</th><th>현재 버전</th><th class="num">DB</th><th>같은 메이저 최신</th><th>메이저 업그레이드</th>
+    <th>표준 지원 종료</th><th>CVE (NVD)</th><th>근거</th></tr></thead>
+  <tbody>
+  {% for g in groups %}
+  <tr>
+    <td class="nowrap"><span class="badge {{ g.verdict_cls }}">{{ g.verdict_text }}</span></td>
+    <td class="nowrap">{{ g.engine }}</td>
+    <td class="mono small">{{ g.version or '-' }}</td>
+    <td class="num">{{ g.dbs|length }}</td>
+    <td class="mono small">{% if g.aws.latest_minor %}{{ g.aws.latest_minor }}<br><span class="muted">뒤처진 버전 {{ g.aws.minors|length }}개</span>{% elif g.aws.status %}<span class="ok-text">최신</span>{% elif g.aws.error %}<span class="warn-text" title="{{ g.aws.error }}">{{ g.aws.error|truncate(30) }}</span>{% else %}-{% endif %}</td>
+    <td class="small">{{ g.aws.major_families|join(', ') if g.aws.major_families else '-' }}</td>
+    <td class="small nowrap" data-v="{{ g.life.standard_end.timestamp() if g.life.standard_end else 9999999999 }}">
+      {% if g.life.standard_end %}{% set dd = days_until(g.life.standard_end) %}
+        <span class="{{ 'bad-text' if dd < 0 else ('warn-text' if dd < 180 else '') }}">{{ g.life.standard_end.strftime('%Y-%m-%d') }}</span>
+        <br><span class="muted">{{ '종료됨' if dd < 0 else dd ~ '일 남음' }}{% if g.life.extended_end and dd < 0 %} · 연장 지원 ~{{ g.life.extended_end.strftime('%Y-%m') }}{% endif %}</span>
+      {% else %}-{% endif %}</td>
+    <td class="small">{% if g.cpe %}{{ cve_chips(g.nvd) }}{% if g.nvd and g.nvd.total %} <a href="#cve-{{ g.engine }}-{{ g.version }}">목록</a>{% endif %}{% else %}<span class="muted" title="{{ g.note }}">대상 아님</span>{% endif %}</td>
+    <td class="small">{{ g.reasons|join('<br>'|safe) if g.reasons else '-' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>DB별</h2>
+{{ toolbar('vd', 'DB, 엔진 검색...') }}
+<div class="scroll">
+<table class="grid sortable small" id="vd">
+  <thead><tr><th>판정</th><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th><th>버전</th><th>최신 마이너</th><th>CVE</th><th>대기 중인 패치</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr><td class="nowrap"><span class="badge {{ r.verdict_cls }}">{{ r.verdict_text }}</span></td>
+    <td class="nowrap">{{ r.account }}</td><td class="nowrap">{{ r.region }}</td><td>{{ kbadge(r.kind) }}</td>
+    <td class="nowrap">{{ db_link(snap.db_by_key[r.key]) if r.key in snap.db_by_key else r.label }}</td>
+    <td class="nowrap">{{ r.engine }}</td><td class="mono">{{ r.version or '-' }}</td>
+    <td class="mono">{{ r.aws.latest_minor or '-' }}</td>
+    <td class="nowrap">{% if r.cpe %}{{ cve_chips(r.nvd) }}{% else %}<span class="muted" title="{{ r.note }}">-</span>{% endif %}</td>
+    <td>{% for m in r.pending %}{{ m.action }}{% if m.forced_apply %} <span class="warn-text">(강제 {{ m.forced_apply|dt }})</span>{% endif %}<br>{% else %}-{% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>CVE 목록</h2>
+<p class="muted small">버전별 상위 30건 (실제 악용 → 점수 높은 순). CVE 번호를 누르면 NVD 상세로 이동합니다.
+  NVD 의 버전 범위 기준이므로 실제 영향 여부는 기능 사용 여부·배포판 패치에 따라 다를 수 있습니다.</p>
+{% for g in groups if g.nvd and g.nvd.top %}
+<details id="cve-{{ g.engine }}-{{ g.version }}" class="snaps"><summary><b>{{ g.engine }} {{ g.version }}</b> {{ cve_chips(g.nvd) }} <span class="muted small">전체 {{ g.nvd.total }}건 · 최근 공개 {{ g.nvd.latest }}</span></summary>
+<table class="grid small">
+  <thead><tr><th>CVE</th><th>심각도</th><th class="num">점수</th><th>공개일</th><th>설명</th></tr></thead>
+  {% for c in g.nvd.top %}
+  <tr><td class="nowrap"><a href="https://nvd.nist.gov/vuln/detail/{{ c.id }}" target="_blank" rel="noopener">{{ c.id }}</a>{% if c.kev %} <span class="cat cat-bad">실제 악용</span>{% endif %}</td>
+    <td><span class="cat {{ 'cat-bad' if c.severity == 'CRITICAL' else ('cat-warn' if c.severity == 'HIGH' else '') }}">{{ c.severity }}</span></td>
+    <td class="num">{{ c.score or '-' }}</td><td class="nowrap">{{ c.published }}</td><td>{{ c.desc }}</td></tr>
+  {% endfor %}
+</table>
+</details>
+{% else %}<p class="muted">표시할 CVE 가 없습니다{% if data.nvd_pending %} (조회 중){% endif %}.</p>{% endfor %}
+{% endblock %}

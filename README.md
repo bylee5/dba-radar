@@ -1,0 +1,375 @@
+# DBA Radar
+
+여러 AWS · 알리바바 클라우드 계정과 사내 VMware 에 흩어진 DB 리소스를 한 화면에서 조회하는 Python(Flask) 웹사이트입니다. 조회 전용입니다.
+
+| 화면 | 내용 |
+|---|---|
+| **대시보드** | 계정·리전별 DB 수, 도메인/로그 미설정 DB, 보관 기간이 무기한인 로그 그룹, 오류 상태의 DMS 태스크, 대상 DB 가 없는 도메인 |
+| **DB 인벤토리** | RDS / Aurora / DocumentDB / EC2 설치형 DB / 사내 VMware VM 의 DB: 엔진, 클래스, vCPU/메모리, 스토리지, Multi-AZ, 엔드포인트, VPC, 서브넷, 보안그룹, 로그 내보내기, 암호화, 백업 → 상세 화면 |
+| **내부 도메인** | Route 53 Private Hosted Zone 의 레코드를 DB 엔드포인트·IP 와 매칭해 **DB 별로 사용할 수 있는 내부 도메인** 표시 (CNAME 체인, 다른 계정의 호스팅 영역 포함) |
+| **DB 로그** | (AWS CloudWatch Logs) RDS/DocDB 로그 내보내기, EC2 DB 에서 CloudWatch Agent/CLI 로 전송한 로그, DMS 태스크 로그: **보관 기간**, 용량, KMS, 연결된 DB 확인. **로그 보기** 화면에서 스트림, 기간, 필터 패턴으로 조회 |
+| **데이터 복제** | AWS DMS 와 알리바바 DTS 를 한 화면에 (`전체 / AWS DMS / 알리바바 DTS` 탭). DMS: 복제 인스턴스, 복제 작업(진행률, 테이블 상태, 마지막 오류), 엔드포인트, Serverless → 작업 상세(테이블 통계, 설정, 로그 링크) · DTS: 이전·동기화 작업, 진행률, 지연 |
+| **S3** · **Lambda** | S3 버킷: 용량·객체 수, 퍼블릭 여부, 암호화, 버전 관리, 수명 주기, 복제, 액세스 로그 · Lambda 함수: 런타임(지원 종료 표시), 24시간 호출·오류·스로틀, VPC, 로그 보관 기간, **연결된 DB**(환경변수의 DB 주소·보안그룹 허용 관계, 환경변수 값은 저장·표시하지 않음) |
+
+## 빠른 시작
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+
+# 1) AWS 연결 없이 샘플 데이터로 화면 확인
+.venv\Scripts\python app.py --demo
+# → http://127.0.0.1:8080
+
+# 2) 실제 환경
+copy config.example.yaml config.yaml   # 계정, 리전 편집
+.venv\Scripts\python app.py
+```
+
+옵션: `--host 0.0.0.0 --port 8080 --config path.yaml`
+
+## 계정 설정 (`config.yaml`)
+
+계정마다 아래 방식 중 하나를 사용합니다.
+
+```yaml
+accounts:
+  - name: prod
+    profile: prod                 # ~/.aws/config 프로파일 (SSO, role_arn 프로파일 모두 가능)
+    regions: [ap-northeast-2]
+  - name: dev
+    role_arn: arn:aws:iam::111122223333:role/DBARadarReadOnly
+    source_profile: default       # 이 자격증명으로 AssumeRole
+    external_id: xxx              # 선택
+    regions: all                  # 활성화된 전체 리전
+```
+
+조직 운영 시 권장 구성은 다음과 같습니다. 뷰어 서버(또는 관리 계정)의 자격증명 하나로 각 계정의 `DBARadarReadOnly` Role 을 AssumeRole 합니다.
+
+### 액세스 키 없이 운영 (EC2 인스턴스 역할 → AssumeRole)
+
+운영 서버(EC2)에서는 장기 액세스 키를 쓰지 않고 **EC2 인스턴스 역할**에서 출발해 각 계정 Role 을 AssumeRole 합니다.
+
+```yaml
+aws_auth:                         # 모든 계정 공통 (계정에 같은 키를 쓰면 계정 값 우선)
+  credential_source: instance     # EC2 인스턴스 역할만 사용 — 서버에 키 파일·환경변수가 있어도 쓰지 않음
+  role_name: DBARadarReadOnly     # arn:aws:iam::{account_id}:role/DBARadarReadOnly
+  sts_region: ap-northeast-2      # 리전 STS 엔드포인트 (STS VPC 엔드포인트 사용 가능)
+  # via_role_arn: arn:aws:iam::<허브계정>:role/DBARadarHub   # 허브 Role 을 거치는 체이닝
+accounts:
+  - {name: aws-main, account_id: "111122223333"}
+  - {name: aws-qa,   account_id: "444455556666"}
+```
+
+| `credential_source` | 출발 자격증명 | 용도 |
+|---|---|---|
+| `instance` | EC2 인스턴스 프로파일(IMDSv2) · ECS/EKS 컨테이너 역할 **만** | 운영 서버 (키 없음) |
+| `profile` | `~/.aws/config` 프로파일 (`profile` / `source_profile`) | 개발 PC 테스트 |
+| `default` | boto3 기본 체인 (환경변수 → 키 파일 → … → 인스턴스 역할) | 생략 시 기본값 |
+
+- 필요한 IAM 구성:
+  1. EC2 인스턴스 역할(예: `DBARadarEc2`)에 `sts:AssumeRole` 허용 — 대상 `arn:aws:iam::*:role/DBARadarReadOnly`
+  2. 각 계정의 `DBARadarReadOnly` 신뢰 정책 Principal 에 위 인스턴스 역할 ARN (체이닝이면 허브 Role ARN)
+  3. 인스턴스 역할이 속한 계정(aws-main)도 조회하려면 그 계정에도 `DBARadarReadOnly` 를 만들어 같은 방식으로 AssumeRole
+     (또는 그 계정만 `role_name` 없이 인스턴스 역할에 조회 권한을 직접 부여)
+- 컨테이너로 띄우면 IMDSv2 hop limit 을 2 이상으로 설정해야 인스턴스 역할을 읽을 수 있습니다.
+- Role 체이닝(`via_role_arn`)은 AWS 제한으로 세션이 최대 1시간이며, 만료 5분 전에 자동으로 다시 AssumeRole 합니다.
+- 자격증명을 못 얻으면 '조회 실패'에 원인(인스턴스 역할 미연결, AssumeRole 거부 등)이 표시됩니다.
+
+**EC2 설치형 DB 식별**은 `ec2_db.tags`(예: `Role=db`) 또는 `ec2_db.name_patterns`(Name 태그 와일드카드) 조건으로 합니다.
+엔진/포트는 `DBEngine`/`DBPort` 태그로 표시하고, 태그가 없으면 Name 으로 엔진을 추정합니다.
+
+## 각 계정에 필요한 IAM 권한 (읽기 전용)
+
+정책 전체는 [`iam/dbaradar-readonly-policy.json`](iam/dbaradar-readonly-policy.json) 입니다. 모두 조회(Describe/List/Get) 권한이며, 항목(Sid)은 화면 기준으로 나뉩니다.
+
+| Sid | 쓰는 화면 | 권한 |
+|---|---|---|
+| `DbInventory` | 대시보드, DB 인벤토리 | RDS·Aurora·DocDB 인스턴스/클러스터/서브넷 그룹/엔드포인트, EC2 인스턴스·볼륨·VPC·인스턴스 타입, 리전 목록 |
+| `DbBackupAndReservation` | DB 인벤토리(백업·RI 컬럼), DB 상세 | 스냅샷, 클러스터 스냅샷, 자동 백업, 예약 인스턴스 |
+| `NetworkCheck` | 접속 검사, DB 상세, Lambda(보안그룹으로 DB 연결) | `ec2:DescribeSecurityGroups` |
+| `InternalDomains` | 내부 도메인 | Route 53 호스팅 영역·레코드 |
+| `LoadBalancers` | ELB | ALB/NLB/GWLB·Classic LB, 대상 그룹, 헬스 |
+| `CloudWatchLogs` | CloudWatch 로그, Lambda(로그 보관 기간) | 로그 그룹·스트림·이벤트 |
+| `Dms` | DMS | 복제 인스턴스·태스크·엔드포인트·테이블 통계·Serverless |
+| `S3` | S3 | 버킷 목록·암호화·버전 관리·퍼블릭 액세스 차단·정책 상태·수명 주기·로그·복제·태그·객체 잠금 |
+| `Lambda` | Lambda | `lambda:ListFunctions` |
+| `Metrics` | 메트릭, DB 상세, DMS, S3 용량, Lambda 호출·오류 | `cloudwatch:GetMetricData`, `cloudwatch:ListMetrics` |
+| `SecurityVersions` | 보안취약점 | 엔진 버전·업그레이드 대상, 메이저 버전 지원 종료일 |
+| `Events` | 이벤트 | RDS/DocDB·DMS 이벤트와 이벤트 구독, EventBridge 규칙, SNS 구독 |
+| `MaintenanceAndRecommendations` | 유지관리, 권장사항 | 대기 중인 유지관리, RDS 권장사항, EC2 예약 이벤트 |
+
+`sts:GetCallerIdentity`(계정 ID 표시)는 별도 권한이 필요 없습니다. 사내 VMware(vCenter) 조회는 AWS 권한이 아니라 vCenter Read-only 계정을 사용합니다.
+
+AssumeRole 방식을 쓰면 각 계정 Role 의 신뢰 정책에 뷰어 측 주체를 등록해야 합니다.
+일부 계정이나 리전에서 권한이 없으면 해당 부분만 화면 상단의 **"일부 계정/리전 조회 실패"** 에 표시되고, 나머지는 정상적으로 보입니다.
+
+## 용어 통일 · 클라우드 필터
+
+AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 화면에는 **통일 용어** 하나를 쓰고, 점선 밑줄이 있는 용어에
+마우스를 올리면 클라우드별 원래 용어가 보입니다. 용어 사전은 `dbaradar/terms.py` 한 곳에 있습니다.
+
+| 통일 용어 | AWS | 알리바바 | VMware |
+|---|---|---|---|
+| 관리형 DB | RDS · Aurora · DocumentDB | ApsaraDB RDS · PolarDB · MongoDB | – |
+| 서버 설치형 DB | EC2 설치형 | ECS 설치형 | VM |
+| 접근 허용 규칙 | 보안그룹 | IP 화이트리스트(관리형) · 보안그룹(ECS) | – |
+| 인스턴스 사양 | 인스턴스 클래스 | 인스턴스 규격 | vCPU / 메모리 |
+| 다중 AZ (HA) | Multi-AZ | 고가용성 시리즈 | – |
+| 서브넷 | Subnet | VSwitch | – |
+| 파라미터 그룹 | 파라미터 그룹 | 파라미터 템플릿 | – |
+| 엔드포인트 | Endpoint | 연결 주소 | 호스트명 |
+| 데이터 복제 / 복제 작업 | DMS / 복제 태스크 | DTS / 이전·동기화 작업 | – |
+| 약정 | 예약 인스턴스(RI) | 구독(선불) | – |
+| 유지관리 창 · 백업 시간 · 스냅샷 | Maintenance/Backup Window · 스냅샷 | 유지관리 시간 · 백업 시간 · 백업 세트 | – |
+
+- **상태**: `available` · `Running` · `poweredOn` 처럼 서로 다른 상태값은 `실행 중 · 중지 · 오류 · 생성 중 …` 으로 통일해 표시하고, 원래 값은 마우스를 올리면 보입니다(표 검색은 통일된 한글 기준).
+- **유형**: 제품 이름(RDS · Ali RDS · ECS · VM …)은 그대로 두고, 인벤토리에 `관리형 DB` · `서버 설치형 DB` 묶음 필터가 있습니다.
+- **클라우드 필터**: 상단 필터 줄의 `전체 / AWS / 알리바바 / 사내 (VM)` 은 모든 화면에 함께 적용됩니다. 알리바바·사내를 고르면 AWS 전용 메뉴는 흐리게 표시됩니다.
+- 알리바바 · VM DB 는 내부 도메인(Route 53) · DB 로그(CloudWatch) 대상이 아니므로 "없음" 경고 대신 `해당 없음` 으로 표시하고, 대시보드의 "도메인 없음 · 로그 없음" 숫자에서도 뺍니다.
+
+## 동작 방식
+
+- 계정 × 리전 × 서비스 조회는 **백그라운드 수집기**가 `cache_ttl_seconds`(기본 10분)마다 병렬로 실행합니다. 화면은 수집된 결과만 읽으므로 수집 중에도 기다리지 않습니다(상단에 "갱신 중…" 표시). 서버 시작 직후 첫 수집(약 1분) 동안에는 안내 화면이 자동 새로고침됩니다.
+- DB 관련 리소스(RDS·EC2 DB·DB 로그·DMS)가 없는 리전은 `idle_region_refresh_seconds`(기본 6시간)마다만 다시 조회합니다. 주기 갱신 시간이 약 60초 → 10초로 줄어듭니다.
+- 권한이 없는 API(AccessDenied)는 계정별로 기억해 6시간 동안 다시 호출하지 않습니다.
+- **Redis · Valkey · Tair · Memcached(캐시·키-값 저장소)는 대상에서 제외**합니다. 알리바바 Redis/Tair 는 조회하지 않고,
+  EC2·ECS·VM 설치형도 엔진이 Redis 로 판단되면 목록에 넣지 않으며, VM 포트 탐지·접속 검사·보안취약점에서도 6379 를 다루지 않습니다.
+- 상단 **[새로고침]** 은 모든 리전·권한 기억을 무시하고 백그라운드에서 즉시 전체 재조회합니다.
+- 로그 이벤트, 로그 스트림, DMS 테이블 통계는 화면을 열 때마다 실시간으로 조회합니다.
+- 화면의 계정/리전 필터는 표시만 거릅니다. 내부적으로는 항상 전체 계정을 조회하므로, A 계정의 호스팅 영역이 B 계정 DB 를 가리키는 경우도 매칭됩니다.
+- **도메인 매칭**: 레코드 값(CNAME / A / Alias)을 RDS 인스턴스·클러스터·리더·커스텀 엔드포인트, DocDB 엔드포인트, EC2 Private DNS/IP 와 비교합니다. CNAME 이 다른 내부 레코드를 가리키면 최대 5단계까지 따라갑니다.
+- **로그 그룹 매칭**: `/aws/rds/instance|cluster/<id>/<type>` 과 `/aws/docdb/<cluster>/<type>` 은 이름으로 매칭합니다. EC2 로그 그룹은 이름에 인스턴스 ID 나 Name 태그가 들어 있으면 연결합니다. 예: `/ec2/db/prod-legacy-mysql01/error`. DMS 는 `dms-tasks-<복제인스턴스ID>` 로 매칭하고, 스트림 `dms-task-<태스크 리소스 ID>` 를 태스크 이름으로 바꿔 표시합니다. DMS 권한이 없어도 CloudWatch 지표(`AWS/DMS`)와 로그 그룹으로 복제 인스턴스·태스크를 찾아 메트릭과 로그를 보여줍니다.
+- **ELB 매칭**: ALB·NLB·GWLB 대상 그룹과 Classic LB 등록 인스턴스를 DB 와 대조합니다. 인스턴스 대상은 EC2 인스턴스 ID, IP 대상은 EC2 Private IP 및 RDS 엔드포인트의 현재 IP(DNS 조회)로 매칭합니다. DB 하나만 가리키는 LB 의 DNS 는 도메인 매칭에도 사용됩니다.
+
+## 보안취약점 (버전 · 보안 패치)
+
+상단 메뉴 **보안취약점**은 DB 엔진 버전별로 다음을 합쳐 **긴급 / 업그레이드 권장 / 최신 / 확인 불가**를 판정합니다.
+
+- AWS: 같은 메이저의 최신 마이너, 메이저 업그레이드 대상, AWS 미제공(deprecated) 여부, 메이저 버전 표준·연장 지원 종료일
+- 대기 중인 유지관리(system-update, os-upgrade, db-upgrade)
+- NVD(nvd.nist.gov): 오픈소스 엔진(MySQL·MariaDB·PostgreSQL·MongoDB) 해당 버전의 CVE, CISA KEV(실제 악용) 여부
+  - NVD 에는 제품명·버전 문자열(CPE)만 전송하며 결과는 `data/nvd-cache.json` 에 24시간 보관합니다.
+  - API 키 없이 30초에 5건까지 조회합니다. 환경변수 `NVD_API_KEY` 를 지정하면 빨라집니다.
+  - 설치 서버에서 `https://services.nvd.nist.gov` (443) 로 나갈 수 있어야 합니다. 막혀 있으면 CVE 만 빠지고 나머지 판정은 동작합니다.
+  - Aurora 는 호환 커뮤니티 버전 기준 참고값입니다(AWS 가 별도 패치). Oracle·SQL Server·DocumentDB 는 AWS 최신 버전 여부로 판단합니다.
+- EC2 설치형 DB 는 `DBVersion` 태그(예: `8.0.36`)가 있어야 판정합니다.
+
+## 접속 검사 (검사 위치별 → DB)
+
+상단 메뉴 **접속 검사**는 여러 **검사 위치**에서 각 DB 엔드포인트(EC2·VM 은 IP)로의 접속 가능 여부를 위치별로 판정하고,
+**위치별 비교** 표에서 같은 DB 를 위치마다 나란히 보여줍니다. 위치는 `config.yaml` 의 `network.locations` 에 등록합니다.
+
+| 위치 유형 (`type`) | 정상 | 판정 기준 |
+|---|---|---|
+| `vdi` 폐쇄망 VDI | 접속 가능 | 사내 방화벽 → VPN/전용선 → DB 보안그룹 (사내 VM 은 사내 방화벽만) |
+| `ec2` AWS EC2 (모니터링 서버) | 접속 가능 | 같은 VPC 는 보안그룹만, 다른 VPC·리전은 피어링/TGW 라우팅·NACL 도. 보안그룹은 IP 와 **보안그룹 참조** 모두 인정 |
+| `internet` 인터넷 PC | **차단됨** | 접속되면 **인터넷 노출**. 실측이 없으면 퍼블릭 DB + 보안그룹이 출구 공인 IP(또는 0.0.0.0/0) 허용이면 노출 |
+
+결과를 얻는 방법 (`mode`)
+
+- `local` — DBA Radar 가 실행 중인 서버에서 직접 TCP 연결 시험 (한 곳만). 기존처럼 [다시 검사] 로 재실행.
+- `agent` — 그 위치에서 에이전트를 돌려 만든 결과 파일을 화면에서 업로드. 폐쇄망이라 서버에 직접 닿지 않아도 됩니다.
+  1. 위치 화면에서 **대상 목록**(`netcheck-targets-<id>.json`, DB 호스트·포트만)과 에이전트를 내려받아 그 위치로 옮김
+  2. 실행 — EC2(AL2023): `python3 netcheck_agent.py --targets netcheck-targets-mon.json --out netcheck-result-mon.json`  
+     Windows: `powershell -ExecutionPolicy Bypass -File netcheck_agent.ps1 -Targets netcheck-targets-inet.json -Out netcheck-result-inet.json`
+  3. 결과 파일 업로드 (`data/netcheck/<id>.json` 에 저장되어 재시작 후에도 유지)
+  - 그 위치에서 DBA Radar 에 접속할 수 있으면 `--server http://<주소> --location <id>` 로 바로 올릴 수 있습니다
+    (서버·에이전트 모두 환경변수 `DBARADAR_AGENT_TOKEN` 같은 값 필요).
+- `rule` — 실측 없이 보안그룹·경로 규칙으로만 예상 판정 ("규칙상 허용 / 경로 확인 필요 (실측 전)").
+  `agent` 위치도 결과를 올리기 전까지는 규칙 분석으로 표시됩니다.
+
+| 판정 | 의미 / 조치 |
+|---|---|
+| 접속 가능 / 차단됨 (정상) | 위치 유형 기준으로 정상 |
+| 인터넷에서 접속 가능 (노출) | 인터넷 PC 에서 접속됨 → 퍼블릭 액세스 해제 또는 보안그룹의 공인 대역 제거 |
+| 보안그룹 오픈 필요 | 시간 초과(또는 규칙 분석) + 보안그룹에 출발지 허용 없음 → 인바운드 추가 (EC2 는 보안그룹 참조 권장) |
+| 방화벽 / 네트워크 경로 확인 필요 | 시간 초과인데 보안그룹은 허용 → VDI: 사내 방화벽·VPN, EC2: 피어링/TGW·NACL, VM: DX/VPN·사내 방화벽 |
+| 포트 닫힘 | 연결 거부 → 네트워크는 열림, DB 포트·리스너 확인 |
+| DNS 조회 실패 | 그 위치의 DNS 에서 엔드포인트 해석 불가 (사내 DNS 조건부 전달, VPC 프라이빗 호스팅 영역 연결) |
+
+- 출발지(`source_cidrs`)는 AWS 에서 보이는 주소로 지정합니다 (VDI NAT 대역, 인터넷 출구 공인 IP). EC2 는 `instance_id` 로 자동.
+- 에이전트는 TCP 연결만 맺고 바로 끊으며 DB 에 로그인하지 않습니다. 다만 MySQL 은 이런 연결이 반복되면
+  `max_connect_errors` 에 누적될 수 있으니(skip_name_resolve 꺼진 경우) 필요할 때만 실행하세요.
+- 대상 목록에는 사내 DB 주소가 들어 있으므로 인터넷 PC 로 옮길 때는 망간 자료 전송 규정을 따르세요.
+- EC2 DB 포트는 태그(`ec2_db.port_tag`) → 엔진 기본 포트 → 보안그룹에 열린 DB 포트 순서로 추정합니다.
+- **EC2 는 SSH 접속도 검사**합니다 (`network.ssh`). 포트는 운영 Linux 18231 · 운영 Windows 18230 · 개발 18181.
+  OS 는 EC2 플랫폼 정보로, 운영/개발은 `dev_accounts`(예: `aws-qa`) · `dev_name_patterns`(예: `*dev*`) · `env_tag` 로 판단하며 나머지는 운영입니다.
+  위치별 비교 표의 EC2 칸에 DB · SSH 두 줄로 표시됩니다.
+- 하단 **방화벽 · 보안그룹 오픈 요청 목록**은 위치·출발지별로 모여 있고 CSV 로 내려받을 수 있습니다.
+- DBA Radar 자체도 AWS API(HTTPS 443, `*.amazonaws.com`)에 나갈 수 있어야 합니다.
+
+## 사내 VMware VM 의 DB (vCenter)
+
+`config.yaml` 의 `vmware:` 에 vCenter 를 등록하면 VM 중 **이름에 `db` 가 들어간 VM**(`name_patterns`, 대소문자 무시)을
+인벤토리에 유형 **VM** 으로 함께 표시합니다. 계정 자리에는 vCenter 이름, 리전 자리에는 `on-prem` 이 표시됩니다.
+
+- 조회 방식: vCenter REST API (vSphere 6.5 이상, `/api` 또는 `/rest`) 읽기 전용. ESXi 단독 호스트는 지원하지 않습니다.
+- 필요한 것: vCenter **Read-only** 역할 계정, 설치 서버 → vCenter **TCP 443**.
+  비밀번호는 환경변수(`password_env`, 기본 `VCENTER_PASSWORD`)로만 지정합니다.
+- 가져오는 정보: 전원 상태, vCPU/메모리, 디스크, 데이터센터/클러스터/ESXi 호스트, vSphere 태그,
+  게스트 IP·호스트명·OS(VMware Tools 가 동작 중일 때).
+- 엔진·버전·포트: vSphere 태그 범주 `DBEngine` / `DBVersion` / `DBPort` → 설정 `overrides` → VM 이름 순으로 판단합니다.
+  버전을 알아야 **보안취약점** 화면 판정(CVE)이 됩니다.
+- **접속 검사**는 VM IP 로 TCP 연결을 시도합니다(보안그룹 판정 없음). **변경 이력**, DB 엔진 탭, 필터, CSV 에도 포함됩니다.
+- CloudWatch 로그·메트릭·이벤트·유지관리는 AWS 전용이라 VM 에는 표시되지 않습니다.
+- `probe.enabled: true` 면 엔진·버전을 모르는 VM 의 DB 기본 포트(3306·5432·1521·1433·27017)에 접속해 엔진을 판단합니다(로그인 안 함).
+  MySQL/MariaDB 는 접속 인사 패킷, SQL Server 는 PRELOGIN 응답으로 버전까지 **확인**하고, 그 외는 열린 포트로 **추정**합니다
+  (인벤토리 엔진 옆 `확인` / `추정` 표시, 상세 화면 "엔진 판단 근거").
+- DB 서버 판단은 **VM 이름 패턴 또는 DB 기본 포트** 입니다. `probe.discover: true`(기본)면 이름 패턴에 맞지 않는 VM 도
+  게스트 IP 의 DB 기본 포트를 검사해 열려 있으면 목록에 추가합니다(유형 옆 `포트` 표시). 결과는 `data/vm_probe.json` 에 남겨
+  재시작 후에도 24시간 캐시를 쓰고, 전원이 꺼져 IP 를 알 수 없는 VM 은 마지막 확인 결과로 목록에 유지합니다.
+  로그인 없이 끊는 접속은 MySQL `max_connect_errors` 에 누적될 수 있어 기본값은 꺼져 있고, 켜도 IP 당 `cache_hours`(24시간)에 한 번만 접속합니다.
+
+## AWS 용 · 알리바바 용 따로 설치
+
+같은 프로그램을 AWS EC2 와 알리바바 ECS 에 각각 설치해, 서버마다 자기 클라우드만 조회하는 구성을 지원합니다.
+
+| | AWS 설치본 (EC2) | 알리바바 설치본 (ECS) |
+|---|---|---|
+| 자격증명 | `aws_auth.credential_source: instance` (EC2 인스턴스 역할 → 각 계정 Role) | `alicloud.auth.credential_source: ecs_ram_role` (ECS RAM 역할 → 각 계정 Role) |
+| 계정 설정 | `accounts:` 에 AWS 계정 | `accounts: []` + `alicloud.accounts:` |
+| 접속 검사 위치 | `type: ec2` (자기 자신, `mode: local`) | `type: ecs` (자기 자신, `mode: local`) |
+| 구분 | `site_name: DBA Radar · AWS` | `site_name: DBA Radar · 알리바바` |
+
+- AWS 계정이 없는 설치본은 AWS 전용 메뉴(내부 도메인 · ELB · DB 로그 · S3 · Lambda · 메트릭 · 이벤트 · 유지관리)와
+  대시보드의 AWS 카드·목록을 숨기고, 데이터 복제 화면에는 DTS 만 표시합니다.
+- `site_links` 로 서로의 주소를 넣으면 상단에 다른 설치본으로 가는 링크가 표시됩니다.
+- 변경 이력·접속 검사 결과는 설치본마다 따로 저장됩니다 (`data/`).
+
+## 알리바바 클라우드
+
+`config.yaml` 의 `alicloud.accounts` 에 계정을 등록하면 AWS 와 같은 화면에 함께 표시합니다
+(계정 자리에 등록한 이름, 리전 자리에 알리바바 리전 ID). 조회 전용 API(`Describe*`)만 호출하며 SDK 설치는 필요 없습니다.
+
+| 유형 배지 | 대상 | 주요 API |
+|---|---|---|
+| Ali RDS | ApsaraDB RDS (MySQL · PostgreSQL · SQL Server · MariaDB) | `DescribeDBInstances`, `DescribeDBInstanceAttribute`, `DescribeDBInstanceNetInfo`, `DescribeDBInstanceIPArrayList`, `DescribeBackupPolicy` |
+| PolarDB | PolarDB 클러스터 + 노드 (Writer/Reader) | `DescribeDBClusters`, `DescribeDBClusterEndpoints`, `DescribeDBClusterAttribute`, `DescribeDBClusterAccessWhitelist` |
+| Ali MongoDB | ApsaraDB for MongoDB (복제 세트 · 샤딩) | `DescribeDBInstances`, `DescribeReplicaSetRole` / `DescribeShardingNetworkAddress`, `DescribeSecurityIps` |
+| ECS | ECS 설치형 DB (태그·이름 규칙, 기본은 `ec2_db` 규칙) + 보안그룹 규칙 | `DescribeInstances`, `DescribeSecurityGroupAttribute`, VPC `DescribeVpcs` |
+| DTS 메뉴 | DTS 마이그레이션 · 동기화 작업 (상태 · 진행률 · 지연 · 오류) | `DescribeDtsJobs` |
+
+- **자격증명 (키 없이)**: `alicloud.auth.credential_source` 로 출발점을 정하고 각 계정 RAM Role 을 STS AssumeRole 합니다.
+
+  ```yaml
+  alicloud:
+    auth:
+      credential_source: ecs_ram_role   # 알리바바 ECS 인스턴스 RAM 역할 (메타데이터 보안 강화 모드 토큰 지원)
+      role_name: DBARadarReadOnly       # acs:ram::{account_id}:role/DBARadarReadOnly
+      # via_role_arn: acs:ram::<허브계정>:role/DBARadarHub
+      # sts_endpoint: sts-vpc.cn-hangzhou.aliyuncs.com
+    accounts:
+      - {name: ali-main, account_id: "1234567890123456"}
+  ```
+
+  | `credential_source` | 출발 자격증명 |
+  |---|---|
+  | `ecs_ram_role` | 알리바바 **ECS 인스턴스 RAM 역할** (`100.100.100.200` 메타데이터, 키 없음) |
+  | `oidc` | RRSA/OIDC 토큰 파일로 `AssumeRoleWithOIDC` (ACK 파드 등, 키 없음) |
+  | `profile` | aliyun CLI 프로파일 (AK · StsToken · RamRoleArn · EcsRamRole · ChainableRamRoleArn) — 개발 PC |
+  | `env` | 환경변수 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `_SECRET` |
+
+  RAM 구성: ECS 인스턴스 역할에 `sts:AssumeRole` 허용, 각 계정 `DBARadarReadOnly` 의 신뢰 정책에 그 역할(또는 허브 Role)을 등록.
+- **주의 — 서버 위치**: ECS 인스턴스 RAM 역할은 **알리바바 ECS 위에서만** 얻을 수 있습니다. DBA Radar 를 AWS EC2 에서 운영하면
+  키 없이 알리바바를 조회할 방법이 `oidc`(AWS 쪽에서 발급한 OIDC 토큰을 알리바바 OIDC 공급자로 신뢰) 뿐이므로,
+  알리바바 ECS 에 DBA Radar(또는 수집 전용 인스턴스)를 따로 두는 구성을 검토하세요.
+- **RAM 권한 (읽기 전용)**: RDS · PolarDB · MongoDB · ECS · VPC · DTS 의 ReadOnly 시스템 정책
+  (예: `AliyunRDSReadOnlyAccess`, `AliyunPolardbReadOnlyAccess`, `AliyunMongoDBReadOnlyAccess`, `AliyunKvstoreReadOnlyAccess`,
+  `AliyunECSReadOnlyAccess`, `AliyunVPCReadOnlyAccess`, `AliyunDTSReadOnlyAccess` — 정확한 정책 이름은 RAM 콘솔에서 확인).
+  권한이 없는 제품은 '조회 실패'에 한 번 표시하고 6시간 동안 다시 호출하지 않습니다.
+- **리전**: 생략하면 ECS `DescribeRegions` 로 전체 리전을 찾고, DB 가 없는 리전은 6시간마다만 다시 확인합니다.
+  제품이 없는 리전(미지원)은 오류로 표시하지 않습니다.
+- **접속 검사**: 관리형 DB 는 **IP 화이트리스트**를, ECS 는 **보안그룹 규칙**을 AWS 보안그룹처럼 평가합니다.
+  경로는 'AWS → 알리바바', '사내 → VPN/전용선 → 알리바바' 로 표시되며, 실제 연결 여부는 실측(에이전트)으로 확정합니다.
+  AWS 의 검사 위치에서 인터넷으로 나갈 때는 NAT 공인 IP 가 출발지가 되므로, 화이트리스트 판정은 참고용입니다.
+- **자체 점검**: 화이트리스트 `0.0.0.0/0`, 구독(선불) 30일 내 만료, 퍼블릭 연결 주소, 삭제 방지·백업 보관 기간.
+- **아직 지원하지 않음 (2차)**: CloudMonitor 지표, SLS·슬로우 로그, 이벤트, 유지관리 일정, 엔진 마이너 버전 기반 보안취약점 분석
+  (관리형 DB 는 API 가 메이저 버전만 주므로 보안취약점 화면에서 '확인 불가'로 표시).
+- **비용**: 알리바바 OpenAPI 조회 호출은 과금되지 않습니다 (API 호출 빈도 제한만 있음).
+
+## S3 · Lambda
+
+- S3 버킷 목록은 계정당 1회, 버킷별 설정은 버킷마다 여러 API 를 호출하므로 **6시간마다** 다시 조회합니다(`s3.refresh_seconds`).
+  용량·객체 수는 CloudWatch 일간 지표라 하루 단위로 바뀝니다.
+- Lambda 함수 목록·설정은 일반 수집 주기로, **호출·오류 지표는 6시간마다** 다시 조회합니다(`lambda.metrics_refresh_seconds`).
+  CloudWatch `GetMetricData` 는 조회한 지표 수만큼 과금되기 때문입니다 (함수 58개 기준 10분 주기 약 $10/월 → 6시간 주기 약 $0.3/월).
+  [새로고침] 을 누르면 S3 와 Lambda 지표도 즉시 다시 조회합니다.
+- 퍼블릭 판단: 버킷 정책이 공개 → **공개 정책**, 계정·버킷 퍼블릭 액세스 차단이 모두 꺼짐 → **차단 꺼짐**.
+- Lambda 의 **연결된 DB**: 환경변수 값에서 호스트명·IP 만 뽑아 DB 엔드포인트·IP·내부 도메인과 대조하고,
+  DB 보안그룹 인바운드가 함수의 보안그룹을 허용하는지 확인합니다. 환경변수 **값은 저장하지 않고 키 이름만** 표시합니다.
+  DB 상세 화면에도 "이 DB 를 사용하는 Lambda" 로 표시됩니다.
+- 지원 종료 런타임 기준은 `lambda.deprecated_runtimes`, 임박 기준은 `lambda.ending_runtimes` 로 바꿀 수 있습니다.
+- 필요한 권한: IAM 정책의 `S3`, `Lambda` 항목 (`s3:ListAllMyBuckets` 와 버킷 설정 조회 권한, `lambda:ListFunctions`).
+
+## 보안
+
+- 기본 바인딩은 `127.0.0.1` 입니다. 사내 공유가 필요하면 `--host 0.0.0.0` 으로 실행하고, 리버스 프록시(사내 SSO 등) 뒤에 두거나 최소한 `DBARADAR_BASIC_AUTH=user:password` 환경변수로 Basic 인증을 켜세요.
+- 로그 본문에는 쿼리나 개인정보가 들어 있을 수 있으므로 접근 대상을 제한하세요.
+- 운영 환경에서는 Flask 개발 서버 대신 WSGI 서버를 권장합니다. Windows 는 `waitress`, Linux 는 `gunicorn` 을 사용할 수 있습니다.
+
+```bash
+pip install waitress
+waitress-serve --listen=0.0.0.0:8080 --call "wsgi:application"
+```
+
+## 구조
+
+```
+app.py                      실행 진입점 (python app.py [--demo])
+wsgi.py                     WSGI 진입점
+dbaradar/
+  common.py                 클라우드 공통: 행 키, 엔진 추정 · 제외(Redis 등), 서버 설치형 DB 판단 규칙
+  terms.py                  클라우드별 용어 → 화면 통일 용어, 상태값 통일
+  service.py                병렬 수집 · TTL 캐시 · 백그라운드 수집기, DB ↔ 도메인 ↔ 로그 ↔ ELB ↔ Lambda 연결
+  checks.py                 권장사항(자체 점검) 규칙
+  history.py                변경 이력 (SQLite)
+  netcheck.py               접속 검사 판정 (보안그룹 · 화이트리스트 · 경로)
+  versions.py               보안취약점 (버전 · EOL · CVE)
+  vmware.py                 vCenter VM 조회, DB 포트 탐지
+  demo.py                   데모 모드용 가짜 AWS · 알리바바 · vCenter 응답
+  aws/                      AWS 조회
+    session.py              계정별 세션 (인스턴스 역할 / 프로파일 / AssumeRole · Role 체이닝)
+    guard.py                권한 없음(AccessDenied) 기억
+    rds.py · ec2.py         RDS · Aurora · DocDB / EC2 설치형 DB · 보안그룹
+    route53.py · logs.py    내부 도메인 / CloudWatch Logs
+    dms.py · events.py      DMS / RDS · DMS 이벤트 · 이벤트 구독
+    elb.py · maintenance.py ELB / 유지관리 · 권장사항
+    s3.py · lambdas.py      S3 버킷 / Lambda 함수 (lambda 는 파이썬 예약어라 lambdas)
+    metrics.py              CloudWatch 지표 → 차트
+  alicloud/                 알리바바 조회 (SDK 없음)
+    client.py               API 클라이언트 · 서명 · 자격증명 (ECS RAM 역할 / OIDC / 프로파일 / 환경변수)
+    base.py                 수집기 공통 (리전 미지원 · 세부 조회 권한 없음 · 화이트리스트)
+    rds.py · polardb.py · mongo.py · ecs.py · dts.py
+  web/                      웹 화면 (Flask)
+    core.py                 Flask 객체 · 실행 중 상태
+    filters.py · context.py 템플릿 필터 / 계정 · 리전 · 클라우드 필터, page() · fsnap()
+    auth.py                 Basic 인증 · 첫 수집 대기 · 새로고침
+    views/                  dashboard · inventory · aws_pages · replication · network · versions
+templates/, static/         화면 템플릿 · CSS · JS
+tests/                      테스트 (unittest)
+```
+
+## 테스트
+
+외부 클라우드·vCenter·실제 DB 에 접속하지 않고(가짜 응답·데모 데이터), 추가 패키지 없이 표준 `unittest` 로 실행합니다.
+화면 테스트는 임시 폴더에서 돌아 실제 `data/`(이력 DB·접속 검사 결과)에는 쓰지 않습니다.
+
+```bash
+python -m unittest discover -s tests -t . -v      # 전체 (약 5초)
+python -m unittest tests.test_vmware -v           # 파일 하나만
+```
+
+| 파일 | 내용 |
+|---|---|
+| `test_terms.py` | 통일 용어 · 상태값 통일 · 클라우드 구분 |
+| `test_common.py` | EC2·ECS 설치형 DB 판단(이름 · `Team=dbt` 등 태그 · 제외 패턴), 엔진 추정, Redis 제외 |
+| `test_vmware.py` | vCenter 주소 처리, MySQL 인사 패킷 · SQL Server PRELOGIN 버전, 엔진 판단, 열린 포트 여러 개, 포트로 DB 서버 찾기, 포트 결과 캐시 |
+| `test_alicloud.py` | 요청 서명(공식 문서 예제), 세부 조회 권한 없음 처리, 화이트리스트 · 보안그룹 규칙 |
+| `test_netcheck.py` | 보안그룹 · 화이트리스트 규칙 평가, 기본 포트, 알리바바 ECS 경로 |
+| `test_checks.py` | 권장사항 점검 규칙 (퍼블릭 · 암호화 · 백업 · 화이트리스트 전체 허용 · 선불 만료 …) |
+| `test_history.py` | 변경 이력 신규 · 변경 · 삭제, 조회 실패 범위는 삭제로 보지 않음 |
+| `test_app.py` | 데모 데이터로 모든 화면 × 클라우드 필터, 데이터 복제 메뉴, 용어 · 상태 표시, `해당 없음` |
+| `test_app_detail.py` | DB 상세(유형별) · 데이터 복제 상세 · 로그 보기 · 지표/로그 API · 접속 검사 대상 · 새로고침 · Basic 인증 · 템플릿 필터 |
+| `test_aws_s3_lambdas.py` | S3 설정 조회 상태 · 퍼블릭 판정, Lambda 환경변수 호스트 추출(값 미저장) · 런타임 지원 상태, 권한 없음 기억 |
+| `test_structure.py` | 모든 모듈 import, 예전 모듈 제거 확인, 수집기 · 데이터셋 · 화면 라우트 연결 |

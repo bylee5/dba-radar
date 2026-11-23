@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toolbar, issues, explain, fetched %}
+{% block title %}S3 버킷{% endblock %}
+{% macro onoff(v, good=True) -%}
+{%- if v is none -%}<span class="muted" title="권한 없음 또는 확인 불가">?</span>
+{%- elif v -%}<span class="{{ 'ok-text' if good else 'warn-text' }}">켜짐</span>
+{%- else -%}<span class="{{ 'warn-text' if good else '' }}">꺼짐</span>{%- endif -%}
+{%- endmacro %}
+{% block content %}
+{% set perm = 'S3 항목(s3:ListAllMyBuckets 등)' %}
+{% include "_denied_notice.html" %}
+<h1>S3 버킷 <span class="muted small">{{ rows|length }}개 · 전체 용량 {{ total|bytes }}</span> {{ fetched(snap, ['s3']) }}</h1>
+{{ issues([
+  {'lv': 'bad', 'label': '퍼블릭 가능', 'n': flags.public, 'href': '?' ~ qs(show=None if show == 'public' else 'public')},
+  {'lv': 'warn', 'label': '버전 관리 꺼짐', 'n': flags.nover, 'href': '?' ~ qs(show=None if show == 'nover' else 'nover')},
+  {'lv': 'info', 'label': '수명 주기 없음', 'n': flags.nolc, 'href': '?' ~ qs(show=None if show == 'nolc' else 'nolc')},
+  {'lv': 'info', 'label': '설정 일부 권한 없음', 'n': flags.denied, 'href': '?' ~ qs(show=None if show == 'denied' else 'denied')},
+], '퍼블릭 가능한 버킷이 없습니다') }}
+{% call explain() %}<p>버킷 목록과 설정(암호화, 버전 관리, 퍼블릭 액세스 차단, 수명 주기, 복제, 액세스 로그)을 조회합니다.
+  용량·객체 수는 CloudWatch 일간 지표(하루 1회 갱신)입니다. 버킷이 많아 설정은 최대 1시간마다 다시 조회합니다(<code>s3.refresh_seconds</code>).
+  퍼블릭 가능 → 버전 관리 꺼짐 버킷이 위에 옵니다.</p>{% endcall %}
+
+<div class="summary-row">
+  <a class="cat {{ 'on' if not show }}" href="?{{ qs(show=None) }}">전체 <b>{{ all_rows|length }}</b></a>
+  {% for k, t, cls in [('public', '퍼블릭 가능', 'cat-bad'), ('nover', '버전 관리 꺼짐', 'cat-warn'), ('nolc', '수명 주기 없음', ''), ('denied', '설정 일부 권한 없음', '')] %}
+  {% if flags[k] %}<a class="cat {{ cls }} {{ 'on' if show == k }}" href="?{{ qs(show=k) }}">{{ t }} <b>{{ flags[k] }}</b></a>{% endif %}{% endfor %}
+</div>
+
+{% if by_acct|length > 1 %}
+<table class="grid small" style="width:auto; margin-bottom: 12px">
+  <thead><tr><th>계정</th><th class="num">버킷</th><th class="num">용량</th><th class="num">객체 수</th></tr></thead>
+  {% for a, x in by_acct %}<tr><td>{{ a }}</td><td class="num">{{ x.n }}</td><td class="num">{{ x.bytes|bytes }}</td><td class="num">{{ '{:,}'.format(x.objects) }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+{{ toolbar('s3t', '버킷, 계정, 리전, 태그 검색...') }}
+<div class="scroll">
+<table class="grid sortable small" id="s3t">
+  <thead><tr>
+    <th>계정</th><th>리전</th><th>버킷</th><th class="num">용량</th><th class="num">객체 수</th><th>퍼블릭</th>
+    <th>암호화</th><th>버전 관리</th><th>수명 주기</th><th>복제</th><th>액세스 로그</th><th>객체 잠금</th><th>생성</th><th>태그</th>
+  </tr></thead>
+  <tbody>
+  {% for b in rows %}
+  <tr>
+    <td class="nowrap">{{ b.account }}</td><td class="nowrap">{{ b.region }}</td>
+    <td class="nowrap mono">{{ b.name }}{% if b.denied %} <span class="muted" title="권한 없음: {{ b.denied|join(', ') }}">⚠</span>{% endif %}</td>
+    <td class="num nowrap" data-v="{{ b.size_bytes or 0 }}" title="{% for c, v in b.size_by_class.items() %}{{ c }}: {{ v|bytes }}&#10;{% endfor %}">{{ b.size_bytes|bytes if b.size_bytes is not none else '-' }}</td>
+    <td class="num" data-v="{{ b.objects or 0 }}">{{ '{:,}'.format(b.objects) if b.objects is not none else '-' }}</td>
+    <td class="nowrap">
+      {% if b.public == 'public' %}<span class="cat cat-bad" title="버킷 정책이 공개 상태">공개 정책</span>
+      {% elif b.public == 'open' %}<span class="cat cat-warn" title="계정·버킷 모두 퍼블릭 액세스 차단이 꺼져 있음">차단 꺼짐</span>
+      {% elif b.public == 'blocked' %}<span class="ok-text" title="{{ '계정 단위' if b.pab_account else '버킷 단위' }} 퍼블릭 액세스 차단">차단</span>
+      {% else %}<span class="muted">?</span>{% endif %}</td>
+    <td class="nowrap">{% if b.encryption %}{{ b.encryption }}{% if b.kms_key %} <span class="muted" title="{{ b.kms_key }}">KMS</span>{% endif %}{% else %}<span class="muted">?</span>{% endif %}</td>
+    <td class="nowrap">{% if b.versioning == 'Enabled' %}<span class="ok-text">사용</span>{% elif b.versioning == 'Suspended' %}<span class="warn-text">일시 중지</span>{% elif b.versioning %}<span class="warn-text">꺼짐</span>{% else %}<span class="muted">?</span>{% endif %}</td>
+    <td class="small">{% if b.lifecycle_rules is none %}<span class="muted">?</span>{% elif b.lifecycle_rules %}{{ b.lifecycle_rules }}개 <span class="muted">{{ b.lifecycle_actions|join(', ') }}</span>{% else %}<span class="muted">없음</span>{% endif %}</td>
+    <td class="small">{% if b.replication_rules %}{{ b.replication_targets|join(', ') or (b.replication_rules ~ '개') }}{% elif b.replication_rules is none %}<span class="muted">?</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="small mono">{{ b.logging or '-' }}</td>
+    <td>{{ '사용' if b.object_lock else '-' }}</td>
+    <td class="nowrap">{{ b.created.strftime('%Y-%m-%d') if b.created else '-' }}</td>
+    <td class="small">{% for k, v in b.tags.items() %}{{ k }}={{ v }}{{ ', ' if not loop.last }}{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

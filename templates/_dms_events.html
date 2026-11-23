@@ -1,0 +1,13 @@
+<h2>DMS 이벤트 <span class="muted small">최근 14일 · {{ events|length }}건</span></h2>
+{% if event_error %}<p class="warn-text small">{{ event_error }}</p>
+{% elif events %}
+<div class="scroll">
+<table class="grid small">
+  <thead><tr><th>시각</th><th>분류</th><th>대상</th><th>메시지</th></tr></thead>
+  {% for e in events %}
+  <tr><td class="nowrap">{{ e.date|dt }}</td><td class="nowrap">{{ e.categories|join(', ') }}</td>
+    <td class="nowrap">{{ e.source }}</td><td>{{ e.message }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}<p class="muted">없음</p>{% endif %}

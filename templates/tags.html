@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind, db_link, toolbar, issues, fetched %}
+{% block title %}태그{% endblock %}
+{% block content %}
+<h1>태그 <span class="muted small">DB {{ dbs|length }}개 (클러스터 · 단독 인스턴스 기준)</span> {{ fetched(snap, ['rds', 'ec2', 'vm']) }}</h1>
+{% if required %}{{ issues([{'lv': 'warn', 'label': '필수 태그(' ~ required|join(', ') ~ ') 누락 DB', 'n': n_missing, 'href': '#tg', 'tip': '표 맨 위에 모아 두었습니다'}],
+                         '모든 DB 에 필수 태그가 있습니다') }}
+{% else %}
+<p class="muted small">필수 태그를 지정하면 누락된 DB 를 표시합니다 — <code>config.yaml</code> 에 <code>tags: {required: [Service, Owner, Env]}</code> 형태로 추가하세요.</p>
+{% endif %}
+
+<form method="get" class="tagcols">
+  {% for k in request.args if k not in ('key',) %}{% for v in request.args.getlist(k) %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endfor %}
+  <details class="dd">
+    <summary>표시할 태그 키 ({{ cols|length }})</summary>
+    <div class="dd-body">
+      {% for s in key_stats %}
+      <label><input type="checkbox" name="key" value="{{ s.key }}" {{ 'checked' if s.key in cols }}> {{ s.key }}
+        <span class="muted small">{{ s.count }}</span>{% if s.key in required %} <span class="badge warn">필수</span>{% endif %}</label>
+      {% endfor %}
+    </div>
+  </details>
+  <button class="btn small">적용</button>
+</form>
+
+<h2>DB 별 태그</h2>
+{{ toolbar('tg', 'DB 이름, 태그 값 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="tg">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th>
+    {% for k in cols %}<th>{{ k }}{% if k in required %} *{% endif %}</th>{% endfor %}<th>기타 태그</th></tr></thead>
+  <tbody>
+  {% for d in dbs %}
+  <tr>
+    <td>{{ d.account }}</td><td>{{ d.region }}</td><td>{{ kind(d.kind) }}</td><td class="nowrap">{{ db_link(d) }}</td>
+    {% for k in cols %}
+      {% set v = (d.tags or {}).get(k) %}
+      <td class="small {{ 'missing' if v is none and k in required }}">{% if v is none %}{{ '누락' if k in required else '' }}{% else %}{{ v }}{% endif %}</td>
+    {% endfor %}
+    <td class="small muted">{% for k, v in (d.tags or {})|dictsort if k not in cols %}{{ k }}={{ v }}{{ ', ' if not loop.last }}{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>태그 키 사용 현황 <span class="muted small">{{ key_stats|length }}개 키</span></h2>
+<table class="grid small">
+  <tr><th>태그 키</th><th class="num">사용 DB</th><th class="num">비율</th><th class="num">고유 값</th><th>주요 값 (DB 수)</th></tr>
+  {% for s in key_stats %}
+  <tr>
+    <td><b>{{ s.key }}</b>{% if s.key in required %} <span class="badge warn">필수</span>{% endif %}</td>
+    <td class="num">{{ s.count }}</td>
+    <td class="num {{ 'warn-text' if s.key in required and s.count < dbs|length }}">{{ (100 * s.count / (dbs|length or 1))|round|int }}%</td>
+    <td class="num">{{ s['values']|length }}</td>
+    <td class="muted">{% for v, n in (s['values']|dictsort(by='value', reverse=true))[:8] %}{{ v }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

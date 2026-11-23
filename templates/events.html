@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kind as kbadge, db_link, toolbar, issues, explain, fetched %}
+{% macro cats(list) -%}
+{%- for c in list -%}<span class="cat {{ 'cat-bad' if c in BAD_CATS else ('cat-warn' if c in WARN_CATS else '') }}">{{ c }}</span>{%- else -%}<span class="muted">-</span>{%- endfor -%}
+{%- endmacro %}
+{% block title %}이벤트{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  <a href="?{{ qs(tab=None) }}" class="{{ 'on' if tab == 'events' }}">이벤트</a>
+  <a href="?{{ qs(tab='subs') }}" class="{{ 'on' if tab == 'subs' }}">이벤트 구독</a>
+</span>
+{% if tab == 'events' %}
+<span class="seg">
+  <a href="?{{ qs(kind=None) }}" class="{{ 'on' if not kind }}">전체</a>
+  {% for k in kinds %}<a href="?{{ qs(kind=k) }}" class="{{ 'on' if kind == k }}">{{ k }}</a>{% endfor %}
+</span>
+<span class="seg">
+  {% for dd in (1, 3, 7, 14) %}<a href="?{{ qs(days=None if dd == 7 else dd|string) }}" class="{{ 'on' if days == dd }}">{{ dd }}일</a>{% endfor %}
+</span>
+<label class="small">소스 유형
+  <select onchange="location.search = this.value">
+    <option value="?{{ qs(stype=None) }}">전체</option>
+    {% for st in stypes %}<option value="?{{ qs(stype=st) }}" {{ 'selected' if stype == st }}>{{ st }}</option>{% endfor %}
+  </select>
+</label>
+<span class="seg" title="자동 스냅샷 생성 이벤트는 양이 많아 기본으로 숨깁니다">
+  <a href="?{{ qs(snap=None) }}" class="{{ 'on' if hide_snap }}">스냅샷 숨김</a>
+  <a href="?{{ qs(snap='show') }}" class="{{ 'on' if not hide_snap }}">스냅샷 포함</a>
+</span>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% if denied %}<div class="notice small">
+  {% for x in denied %}<div>권한이 없어 볼 수 없음: <b>{{ x.service }} {{ x.what }}</b> (<code>{{ x.action }}</code>) — {{ x.accounts|join(', ') }}</div>{% endfor %}
+</div>{% endif %}
+
+{% if tab == 'events' %}
+<h1>이벤트 <span class="muted small">최근 {{ days }}일 · {{ events|length }}건</span> {{ fetched(snap, ['events']) }}</h1>
+{% set ns = namespace(bad=0, warn=0) %}
+{% for e in events %}{% if e.categories|select('in', BAD_CATS)|list %}{% set ns.bad = ns.bad + 1 %}{% elif e.categories|select('in', WARN_CATS)|list %}{% set ns.warn = ns.warn + 1 %}{% endif %}{% endfor %}
+{{ issues([
+  {'lv': 'bad', 'label': '장애 · 삭제 · 스토리지 부족 등', 'n': ns.bad, 'tip': '범주: ' ~ BAD_CATS|join(', ') ~ ' — 표에서 빨간 줄'},
+  {'lv': 'warn', 'label': '페일오버 · 가용성 · 유지관리 등', 'n': ns.warn, 'tip': '범주: ' ~ WARN_CATS|join(', ') ~ ' — 표에서 주황 줄'},
+  {'lv': 'warn', 'label': '이벤트 구독이 없는 DB', 'n': uncovered|length, 'href': '?' ~ qs(tab='subs') ~ '#unc-list'},
+], '최근 ' ~ days ~ '일간 장애·가용성 이벤트가 없습니다') }}
+{% call explain() %}<p>RDS·Aurora·DocDB 이벤트(AWS 가 최대 14일 보관), DMS 이벤트, EC2 DB 의 예약 이벤트(재부팅·리타이어 등)를 모았습니다.
+  범주가 <span class="cat cat-bad">failure</span> 는 장애, <span class="cat cat-warn">failover / availability / recovery …</span> 는 가용성 관련입니다.
+  자동 스냅샷 이벤트는 양이 많아 기본으로 숨깁니다. 장애·가용성 이벤트가 위에 오도록 하려면 범주 칩을 누르세요.</p>{% endcall %}
+<div class="summary-row">
+  {% for c, n in cat_counts %}<a class="cat {{ 'cat-bad' if c in BAD_CATS else ('cat-warn' if c in WARN_CATS else '') }}" href="#" data-cat="{{ c }}">{{ c }} <b>{{ n }}</b></a>{% endfor %}
+</div>
+{{ toolbar('evt', '메시지, DB, 범주 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="evt">
+  <thead><tr><th>시각</th><th>계정</th><th>리전</th><th>유형</th><th>소스 유형</th><th>소스</th><th>범주</th><th>메시지</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+  <tr class="{{ 'ev-bad' if e.categories|select('in', BAD_CATS)|list else ('ev-warn' if e.categories|select('in', WARN_CATS)|list) }}">
+    <td class="nowrap small" data-v="{{ e.date.timestamp() if e.date else 0 }}">{{ e.date|dt }}</td>
+    <td class="nowrap">{{ e.account }}</td><td class="nowrap">{{ e.region }}</td>
+    <td>{{ kbadge(e.kind) }}</td>
+    <td class="small nowrap">{{ e.source_type }}</td>
+    <td class="nowrap small">{% if e.db_key %}<a href="{{ url_for('db_detail', key=e.db_key) }}">{{ e.source_id }}</a>
+        {% elif e.service == 'DMS' and e.source_type == 'replication-instance' %}<a href="{{ url_for('dms_instance', acct=e.account, rgn=e.region, id=e.source_id) }}">{{ e.source_id }}</a>
+        {% else %}{{ e.source_id }}{% endif %}</td>
+    <td class="small nowrap">{{ cats(e.categories) }}</td>
+    <td class="small">{{ e.message }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if not events %}<p class="muted">해당 조건의 이벤트가 없습니다.</p>{% endif %}
+
+{% else %}
+<h1>이벤트 구독 <span class="muted small">{{ subs|length }}개</span> {{ fetched(snap, ['subs']) }}</h1>
+{{ issues([
+  {'lv': 'warn', 'label': '이벤트 구독이 없는 DB', 'n': uncovered|length, 'href': '#unc-list', 'tip': '장애·페일오버 알림을 받지 못할 수 있음'},
+  {'lv': 'warn', 'label': '비활성 구독 · 규칙', 'n': subs|rejectattr('enabled')|list|length},
+], '모든 DB 가 이벤트 구독에 포함되어 있습니다') }}
+{% if uncovered %}
+<h2 id="unc-list" class="warn-text">이벤트 구독이 없는 DB <span class="muted small">{{ uncovered|length }}</span></h2>
+<p class="muted small">RDS·Aurora·DocDB 중 어떤 이벤트 구독에도 포함되지 않은 DB 입니다(클러스터 멤버는 클러스터 구독도 확인). 장애·페일오버 알림을 받지 못할 수 있습니다.
+  EC2 DB 는 EventBridge 규칙으로 판단해야 하므로 제외했습니다.</p>
+{{ toolbar('unc') }}
+<div class="scroll" style="max-height: 360px">
+<table class="grid sortable small" id="unc">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th></tr></thead>
+  <tbody>{% for d in uncovered %}<tr><td>{{ d.account }}</td><td>{{ d.region }}</td><td>{{ kbadge(d.kind) }}</td><td>{{ db_link(d) }}</td><td>{{ d.engine }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<h2>구독 · 규칙 목록</h2>
+{% endif %}
+{% call explain() %}<p>RDS 이벤트 구독은 RDS·Aurora·DocDB·Neptune 이 함께 사용합니다. <b>대상 ID</b> 가 비어 있으면 해당 유형의 모든 리소스가 대상이고,
+  <b>범주</b>가 비어 있으면 모든 이벤트를 보냅니다. EC2 는 이벤트 구독 기능이 없어 EventBridge 규칙으로 알림을 받습니다.</p>{% endcall %}
+{{ toolbar('subt', '구독 이름, 토픽, 대상 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="subt">
+  <thead><tr><th>계정</th><th>리전</th><th>서비스</th><th>구독 / 규칙</th><th>상태</th><th>소스 유형</th><th>대상 ID</th><th>범주</th>
+    <th>알림 대상 (SNS 토픽 / 타깃)</th><th>수신처</th><th class="num">적용 DB</th></tr></thead>
+  <tbody>
+  {% for s in subs %}
+  <tr>
+    <td class="nowrap">{{ s.account }}</td><td class="nowrap">{{ s.region }}</td>
+    <td class="nowrap">{{ s.service }}</td>
+    <td class="nowrap">{{ s.id }}{% if s.description %}<br><span class="muted small">{{ s.description }}</span>{% endif %}</td>
+    <td class="nowrap">{% if s.enabled %}{{ badge('active' if s.rtype == 'sub' else 'enabled') }}{% else %}<span class="warn-text">비활성</span>{% endif %}
+      {% if s.rtype == 'sub' and s.status and s.status != 'active' %}<br><span class="warn-text small">{{ s.status }}</span>{% endif %}</td>
+    <td class="small nowrap">{{ s.source_type }}</td>
+    <td class="small">{% if s.rtype == 'rule' %}<details><summary>이벤트 패턴</summary><pre class="code">{{ s.pattern }}</pre></details>
+        {% elif s.source_ids %}{{ s.source_ids|join(', ') }}{% else %}<span class="muted">(전체)</span>{% endif %}</td>
+    <td class="small">{% if s.categories %}{{ cats(s.categories) }}{% else %}<span class="muted">(전체)</span>{% endif %}</td>
+    <td class="small mono">{% if s.topic %}{{ s.topic.split(':')[-1] }}{% endif %}{% for t in s.targets %}{{ t.split(':')[-1] }}<br>{% endfor %}</td>
+    <td class="small">{% for r in s.receivers %}{{ r }}<br>{% else %}<span class="muted">-</span>{% endfor %}</td>
+    <td class="num">{{ s.covered|length if s.rtype == 'sub' else '-' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if not subs %}<p class="muted">이벤트 구독이 없습니다.</p>{% endif %}
+
+{% endif %}
+
+<script>
+// 범주 칩 클릭 → 표 검색창에 입력
+document.querySelectorAll(".summary-row [data-cat]").forEach(a => a.addEventListener("click", e => {
+  e.preventDefault();
+  const s = document.querySelector('.tsearch[data-table="evt"]');
+  s.value = s.value === a.dataset.cat ? "" : a.dataset.cat;
+  s.dispatchEvent(new Event("input"));
+}));
+</script>
+{% endblock %}

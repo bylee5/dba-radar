@@ -1,0 +1,39 @@
+{# 데이터 복제 화면의 알리바바 DTS 부분 (replication.html 에서 include) #}
+{% from "_macros.html" import badge, toolbar, issues, explain, fetched %}
+<h2 class="sect">알리바바 DTS <span class="muted small">Data Transmission Service</span> {{ fetched(snap, ['ali_dts']) }}</h2>
+{% set failed = jobs|selectattr('status_norm', 'equalto', 'failed')|list %}
+{% set slow = jobs|selectattr('delay_ms')|selectattr('delay_ms', 'gt', delay_warn_ms)|list %}
+{{ issues([
+  {'lv': 'bad', 'label': '오류 상태의 복제 작업', 'n': failed|length, 'href': '#jobs'},
+  {'lv': 'warn', 'label': '지연 ' ~ (delay_warn_ms // 1000) ~ '초 이상', 'n': slow|length, 'href': '#jobs'},
+  {'lv': 'warn', 'label': '중지된 복제 작업', 'n': jobs|selectattr('status_norm', 'equalto', 'stopped')|list|length, 'href': '#jobs'},
+], '실패하거나 지연된 DTS 작업이 없습니다') }}
+{% call explain() %}<p>알리바바 클라우드 DTS 의 마이그레이션·동기화 작업입니다 (<code>DescribeDtsJobs</code>).
+  <b>전체 로드 %</b> 는 전체 데이터 초기화 진행률, <b>지연</b> 은 증분 동기화가 원본보다 늦은 시간입니다.
+  실패 → 중지 → 전체 로드 100% 미만 순으로 위에 옵니다. 작업 로그는 DTS 콘솔에서 확인하세요.</p>{% endcall %}
+
+<h2>{{ term('rep_task') }} <span class="muted small">{{ jobs|length }}</span></h2>
+{{ toolbar('jobs') }}
+<div class="scroll fit">
+<table class="grid sortable oneline full" id="jobs">
+  <thead><tr><th>계정</th><th>리전</th><th>{{ term('rep_task') }}</th><th>상태</th><th>유형</th><th>소스</th><th>타깃</th>
+    <th class="num nw">{{ term('full_load') }}</th><th class="num">지연</th><th>초기화 / 동기화</th><th>생성</th><th>오류</th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+  <tr>
+    <td>{{ j.account }}</td><td>{{ j.region }}</td>
+    <td><span class="cut l" title="{{ j.id }}">{{ j.name or j.id }}</span>{% if j.name %}<span class="sub">{{ j.id }}</span>{% endif %}</td>
+    <td><span class="badge {{ status_class(j.status_norm) }}" title="원래 상태: {{ j.status }}">{{ status_text(j.status) or '-' }}</span></td>
+    <td>{{ j.job_type }}</td>
+    <td title="{{ j.source_region }}"><span class="cut s">{{ j.source }}</span>{% if j.source_engine %} <span class="eng-tag">{{ j.source_engine }}</span>{% endif %}</td>
+    <td title="{{ j.target_region }}"><span class="cut s">{{ j.target }}</span>{% if j.target_engine %} <span class="eng-tag">{{ j.target_engine }}</span>{% endif %}</td>
+    <td class="num">{% if j.progress is not none %}<span class="{{ 'load-low' if j.progress < 100 }}">{{ j.progress }}%</span>{% else %}-{% endif %}</td>
+    <td class="num {{ 'warn-text' if j.delay_ms and j.delay_ms > delay_warn_ms }}" data-v="{{ j.delay_ms or 0 }}">{% if j.delay_ms is not none %}{{ (j.delay_ms / 1000)|round(1) }}초{% else %}-{% endif %}</td>
+    <td class="small">{{ j.init_status or '-' }} / {{ j.sync_status or '-' }}</td>
+    <td class="dt">{{ j.created|dt }}</td>
+    <td class="rest {{ 'bad-text' if j.error }}">{{ j.error or '-' }}</td>
+  </tr>
+  {% else %}<tr><td colspan="12" class="muted">DTS 작업이 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>

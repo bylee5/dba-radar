@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toolbar, explain, done_at %}
+{% block title %}변경 이력{% endblock %}
+{% block filterextra %}
+<span class="sep"></span>
+<span class="seg">
+  {% for v, t in [('1', '1일'), ('7', '7일'), ('30', '30일'), ('90', '90일'), ('all', '전체')] %}
+  <a href="?{{ qs(days=v) }}" class="{{ 'on' if days == v }}">{{ t }}</a>
+  {% endfor %}
+</span>
+<span class="seg">
+  <a href="?{{ qs(change=None) }}" class="{{ 'on' if not ctype }}">전체</a>
+  <a href="?{{ qs(change='created') }}" class="{{ 'on' if ctype == 'created' }}">신규</a>
+  <a href="?{{ qs(change='deleted') }}" class="{{ 'on' if ctype == 'deleted' }}">삭제</a>
+  <a href="?{{ qs(change='modified') }}" class="{{ 'on' if ctype == 'modified' }}">변경</a>
+</span>
+<details class="dd">
+  <summary>유형: {{ (rtypes|selectattr(0, 'equalto', rtype)|map(attribute=1)|first) if rtype else '전체' }}</summary>
+  <div class="dd-body">
+    <a href="?{{ qs(rtype=None) }}">전체</a><br>
+    {% for k, label in rtypes %}<a href="?{{ qs(rtype=k) }}">{{ label }}</a><br>{% endfor %}
+  </div>
+</details>
+{% endblock %}
+{% block content %}
+<h1>변경 이력 {{ done_at(snap.last_refresh.at_dt if snap.last_refresh else none, '마지막 비교', '백그라운드 수집이 끝날 때마다 이전 상태와 비교해 기록', snap.interval) }}</h1>
+<section class="cards">
+  <a class="card {{ 'zero' if not counts.deleted }}" href="?{{ qs(change='deleted') }}"><div class="card-label"><span class="chg deleted">삭제</span></div><div class="card-num {{ 'bad-text' if counts.deleted }}">{{ counts.deleted }}</div></a>
+  <a class="card {{ 'zero' if not counts.modified }}" href="?{{ qs(change='modified') }}"><div class="card-label"><span class="chg modified">변경</span></div><div class="card-num">{{ counts.modified }}</div></a>
+  <a class="card {{ 'zero' if not counts.created }}" href="?{{ qs(change='created') }}"><div class="card-label"><span class="chg created">신규</span></div><div class="card-num">{{ counts.created }}</div></a>
+</section>
+{% call explain() %}<p>
+  주기적으로 AWS 를 조회해 이전 상태와 비교한 결과입니다. 표시 시각은 변경이 <b>감지된</b> 시각입니다.
+  {% if baseline %}기준선(최초 수집): {{ baseline|dt }} — 그 이전부터 있던 리소스는 '신규' 로 표시되지 않습니다.{% endif %}
+  조회에 실패한 계정·리전은 삭제로 판단하지 않으며, backing-up 처럼 일시적인 상태 변화는 기록하지 않습니다.
+</p>{% endcall %}
+
+{% macro chg_table(id, items, empty) %}
+{{ toolbar(id, '리소스 이름, 필드, 값 검색...') }}
+<div class="scroll">
+<table class="grid sortable" id="{{ id }}">
+  <thead><tr><th>감지 시각</th><th>구분</th><th>계정</th><th>리전</th><th>유형</th><th>리소스</th><th>항목</th><th>이전</th><th>이후</th></tr></thead>
+  <tbody>
+  {% for c in items %}
+  <tr>
+    <td class="nowrap small">{{ c.ts|dt }}</td>
+    <td><span class="chg {{ c.change }}">{{ {'created': '신규', 'deleted': '삭제', 'modified': '변경'}[c.change] }}</span></td>
+    <td>{{ c.account }}</td><td>{{ c.region }}</td><td class="nowrap">{{ c.type_label }}</td>
+    <td class="mono small">{% if c.key in live %}<a href="{{ url_for('db_detail', key=c.key) }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}</td>
+    <td class="nowrap">{{ c.field_label or '-' }}</td>
+    <td class="small old">{{ c.old if c.old is not none else '' }}</td>
+    <td class="small new">{{ c.new if c.new is not none else '' }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="9" class="muted">{{ empty }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+{{ chg_table('chg', rows, '이 기간에 감지된 변경이 없습니다.') }}
+{% endblock %}

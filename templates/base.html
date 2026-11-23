@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DBA Radar{% endblock %} · {{ site_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('dashboard') }}?{{ qs() }}">{{ site_name }}</a>
+  {% for l in site_links %}<a class="peer-link" href="{{ l.url }}" title="다른 DBA Radar 설치로 이동">↗ {{ l.name }}</a>{% endfor %}
+  {% set ep = request.endpoint %}
+  {% set aws_off = sel_cloud in ('ali', 'vm') %}{# 알리바바 · 사내만 볼 때 AWS 전용 메뉴는 흐리게 #}
+  <nav>
+    <a href="{{ url_for('dashboard') }}?{{ qs() }}" class="{{ 'on' if ep == 'dashboard' }}">대시보드</a>
+    <a href="{{ url_for('inventory') }}?{{ qs(kind=None) }}" class="{{ 'on' if ep in ('inventory', 'db_detail') }}">DB 인벤토리</a>
+    {% if has_aws %}
+    <a href="{{ url_for('domains') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'domains' }}{{ ' off' if aws_off }}" title="{{ term_plain('private_dns') }} — AWS Route 53 (알리바바 PrivateZone 은 수집 안 함)">내부 도메인</a>
+    <a href="{{ url_for('elb') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'elb' }}{{ ' off' if aws_off }}" title="AWS 전용">ELB</a>
+    <a href="{{ url_for('logs') }}?{{ qs(source=None) }}" class="{{ 'on' if ep in ('logs', 'log_view') }}{{ ' off' if aws_off }}" title="AWS CloudWatch Logs (알리바바 SLS 는 수집 안 함)">DB 로그</a>
+    {% endif %}
+    {% if has_aws or has_ali %}<a href="{{ url_for('replication') }}?{{ qs(src=None) }}" class="{{ 'on' if ep in ('replication', 'dms_task', 'dms_instance') }}" title="AWS DMS · 알리바바 DTS">데이터 복제</a>{% endif %}
+    {% if has_aws %}
+    <a href="{{ url_for('s3') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 's3' }}{{ ' off' if aws_off }}" title="AWS 전용">S3</a>
+    <a href="{{ url_for('lambdas') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'lambdas' }}{{ ' off' if aws_off }}" title="AWS 전용">Lambda</a>
+    <a href="{{ url_for('metrics_compare') }}?{{ qs(metric=None, hours=None, kind=None) }}" class="{{ 'on' if ep == 'metrics_compare' }}{{ ' off' if aws_off }}" title="AWS CloudWatch 지표">메트릭</a>
+    {% endif %}
+    <a href="{{ url_for('versions') }}?{{ qs(v=None, kind=None) }}" class="{{ 'on' if ep == 'versions' }}">보안취약점</a>
+    <a href="{{ url_for('network') }}?{{ qs(v=None, kind=None) }}" class="{{ 'on' if ep == 'network' }}">접속 검사</a>
+    {% if has_aws %}
+    <a href="{{ url_for('events') }}?{{ qs(tab=None, kind=None, days=None, stype=None, snap=None) }}" class="{{ 'on' if ep == 'events' }}{{ ' off' if aws_off }}" title="AWS 전용">이벤트</a>
+    <a href="{{ url_for('maintenance') }}?{{ qs() }}" class="{{ 'on' if ep == 'maintenance' }}{{ ' off' if aws_off }}" title="AWS 전용">유지관리</a>
+    {% endif %}
+    <a href="{{ url_for('recommendations') }}?{{ qs(status=None) }}" class="{{ 'on' if ep == 'recommendations' }}">권장사항</a>
+    <a href="{{ url_for('tags') }}?{{ qs(key=None) }}" class="{{ 'on' if ep == 'tags' }}">태그</a>
+    <a href="{{ url_for('changes') }}?{{ qs(days=None, change=None, rtype=None) }}" class="{{ 'on' if ep == 'changes' }}">변경 이력</a>
+  </nav>
+  <div class="spacer"></div>
+  {% if demo %}<span class="badge warn" title="AWS 를 호출하지 않는 샘플 데이터">DEMO</span>{% endif %}
+  {% if refreshing %}<span class="small refreshing" title="백그라운드에서 AWS 를 다시 조회하는 중입니다. 화면은 기존 데이터로 계속 볼 수 있습니다.">⟳ 갱신 중…</span>
+  {% elif snap is defined and snap.fetched_at %}<span class="muted small" title="{% if last_refresh %}마지막 전체 조회 {{ last_refresh.seconds }}초 소요{% endif %}">조회: {{ snap.fetched_at|ago }}</span>{% endif %}
+  <form method="post" action="{{ url_for('refresh') }}">
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+    <button class="btn" title="캐시를 비우고 클라우드에서 다시 조회">새로고침</button>
+  </form>
+</header>
+
+{% if ep not in ('log_view', 'dms_task', 'db_detail') %}
+<form class="filterbar" method="get">
+  {% for k in request.args if k not in ('account', 'region', 'cloud') %}
+    {% for v in request.args.getlist(k) %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% endfor %}
+  {% if clouds|length > 1 %}
+  <span class="seg" title="클라우드별로 보기 (모든 화면에 함께 적용)">
+    <a href="?{{ qs(cloud=None) }}" class="{{ 'on' if not sel_cloud }}">전체</a>
+    {% for k, t in clouds %}<a href="?{{ qs(cloud=k) }}" class="{{ 'on' if sel_cloud == k }}">{{ t }}</a>{% endfor %}
+  </span>
+  {% endif %}
+  <details class="dd">
+    <summary>계정: {{ sel_accounts|join(', ') if sel_accounts else '전체' }}</summary>
+    <div class="dd-body">
+      {% for a in all_accounts %}
+      <label><input type="checkbox" name="account" value="{{ a }}" {{ 'checked' if a in sel_accounts }}> {{ a }}</label>
+      {% endfor %}
+    </div>
+  </details>
+  <details class="dd">
+    <summary>리전: {{ sel_regions|join(', ') if sel_regions else '전체' }}</summary>
+    <div class="dd-body">
+      {% for r in all_regions %}
+      <label><input type="checkbox" name="region" value="{{ r }}" {{ 'checked' if r in sel_regions }}> {{ r }}</label>
+      {% endfor %}
+    </div>
+  </details>
+  <button class="btn">적용</button>
+  {% if sel_accounts or sel_regions or sel_cloud %}<a class="small" href="?{{ qs(account=None, region=None, cloud=None) }}">필터 해제</a>{% endif %}
+  {% block filterextra %}{% endblock %}
+</form>
+{% endif %}
+
+<main>
+  {% if snap is defined and snap.errors %}{% set errs = snap.errors|group_errors %}
+  <details class="errors">
+    <summary>⚠ 일부 계정/리전 조회 실패 {{ errs|length }}건 (권한 또는 리전 활성화 여부를 확인하세요)</summary>
+    <table class="grid small">
+      <tr><th>계정</th><th>리전</th><th>대상</th><th>오류</th></tr>
+      {% for e in errs %}
+      <tr><td>{{ e.account }}</td><td>{{ e.region }}</td><td>{{ e.dataset }}</td><td class="mono">{{ e.error }}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

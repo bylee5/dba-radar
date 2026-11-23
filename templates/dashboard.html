@@ -1,0 +1,306 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, kind, db_link, log_link, retention, fetched %}
+{% block title %}대시보드{% endblock %}
+{% block content %}
+{% set dbs = snap.dbs %}
+{% set ali_kinds = ['AliRDS', 'PolarDB', 'AliMongo', 'ECS']|select('in', dbs|map(attribute='kind')|list)|list %}
+{% set KS = (['RDS', 'Aurora', 'DocDB', 'EC2'] if has_aws else []) + (['VM'] if vms else []) + ali_kinds %}
+{% set dts_failed = (snap.dts or [])|selectattr('status_norm', 'equalto', 'failed')|list %}
+{% set n_dep = fn_runtime|selectattr('runtime_status', 'equalto', 'deprecated')|list|length %}
+<section class="cards">
+  {% for k in KS %}
+  <a class="card" href="{{ url_for('inventory') }}?{{ qs(kind=k) }}">
+    <div class="card-label">{{ kind(k) }}</div>
+    <div class="card-num">{{ dbs|selectattr('kind', 'equalto', k)|selectattr('role', 'equalto', 'instance')|list|length }}</div>
+    <div class="muted small">인스턴스{% if k in ('Aurora', 'DocDB', 'PolarDB') %} · 클러스터 {{ dbs|selectattr('kind', 'equalto', k)|selectattr('role', 'equalto', 'cluster')|list|length }}{% endif %}</div>
+  </a>
+  {% endfor %}
+  {% if has_aws %}
+  <a class="card" href="{{ url_for('replication') }}?{{ qs(src='dms') }}">
+    <div class="card-label">{{ term('replication') }} · DMS</div>
+    <div class="card-num">{{ snap.dms|selectattr('kind', 'in', ['task', 'serverless'])|list|length }}</div>
+    <div class="muted small">{{ term('rep_task') }} · {{ term('rep_instance') }} {{ snap.dms|selectattr('kind', 'equalto', 'instance')|list|length }}</div>
+  </a>
+  {% endif %}
+  {% if snap.dts or ali_kinds %}
+  <a class="card" href="{{ url_for('replication') }}?{{ qs(src='dts') }}">
+    <div class="card-label">{{ term('replication') }} · <span class="kind k-ali">DTS</span></div>
+    {% set dts_bad = snap.dts|selectattr('status_norm', 'equalto', 'failed')|list|length %}
+    <div class="card-num {{ 'bad-text' if dts_bad }}">{{ snap.dts|length }}</div>
+    <div class="muted small">알리바바 {{ term('rep_task') }}{% if dts_bad %} · <span class="bad-text">실패 {{ dts_bad }}</span>{% endif %}</div>
+  </a>
+  {% endif %}
+  {% if has_aws %}
+  <a class="card" href="{{ url_for('s3') }}?{{ qs(show=None) }}">
+    <div class="card-label">S3 버킷</div>
+    {% if snap.s3 or not s3_denied %}
+    <div class="card-num">{{ snap.s3|length }}</div>
+    <div class="muted small">{{ s3_total|bytes }} 저장</div>
+    {% else %}
+    <div class="card-num muted">-</div>
+    <div class="muted small" title="{{ s3_denied|map('first')|join(', ') }}">권한 없음 ({{ s3_denied|length }}개 계정)</div>
+    {% endif %}
+  </a>
+  <a class="card" href="{{ url_for('lambdas') }}?{{ qs(show=None) }}">
+    <div class="card-label">Lambda</div>
+    {% if snap.lambdas or not fn_denied %}
+    <div class="card-num">{{ snap.lambdas|length }}</div>
+    <div class="muted small">함수 · DB 연결 {{ snap.lambdas|selectattr('db_links')|list|length }}</div>
+    {% else %}
+    <div class="card-num muted">-</div>
+    <div class="muted small" title="{{ fn_denied|map('first')|join(', ') }}">권한 없음 ({{ fn_denied|length }}개 계정)</div>
+    {% endif %}
+  </a>
+  <a class="card" href="{{ url_for('maintenance') }}?{{ qs() }}">
+    <div class="card-label">유지관리 (30일 내)</div>
+    <div class="card-num {{ 'warn-text' if maint30 }}">{{ maint30|length }}</div>
+    <div class="muted small">전체 대기 {{ snap.maint|length }}건</div>
+  </a>
+  {% endif %}
+  <a class="card" href="{{ url_for('recommendations') }}?{{ qs() }}">
+    <div class="card-label">권장사항</div>
+    <div class="card-num">{{ active_recs|length }}</div>
+    <div class="small">AWS 활성 · 자체 점검 <span class="{{ 'bad-text' if checks_high }}">높음 {{ checks_high|length }}</span></div>
+  </a>
+  <a class="card" href="{{ url_for('changes') }}?{{ qs(days='7') }}">
+    <div class="card-label">최근 7일 변경</div>
+    <div class="card-num">{{ recent|length }}</div>
+    <div class="small">
+      <span class="chg created">신규 {{ recent|selectattr('change', 'equalto', 'created')|list|length }}</span>
+      <span class="chg deleted">삭제 {{ recent|selectattr('change', 'equalto', 'deleted')|list|length }}</span>
+      <span class="chg modified">변경 {{ recent|selectattr('change', 'equalto', 'modified')|list|length }}</span>
+    </div>
+  </a>
+  {% if has_aws %}
+  <a class="card" href="{{ url_for('logs') }}?{{ qs() }}">
+    <div class="card-label">로그 그룹</div>
+    <div class="card-num">{{ snap.logs|length }}</div>
+    <div class="muted small">{{ snap.logs|sum(attribute='stored_bytes')|bytes }} 저장</div>
+  </a>
+  {% endif %}
+</section>
+
+<section class="cards">
+  {% set n = sec.urgent|length if sec else none %}
+  <a class="card {{ 'zero' if n == 0 }}" href="{{ url_for('versions') }}?{{ qs(v='urgent' if n else None, kind=None) }}">
+    <div class="card-label">보안취약점 긴급</div>
+    {% if sec %}
+    <div class="card-num {{ 'bad-text' if n }}">{{ n }}</div>
+    <div class="muted small">업그레이드 권장 {{ sec.upgrade }} · 확인 불가 {{ sec.unknown }}</div>
+    {% else %}
+    <div class="card-num muted">…</div>
+    <div class="muted small">분석 중 — 잠시 후 새로 고침</div>
+    {% endif %}
+  </a>
+  <a class="card {{ 'zero' if net_todo is not none and not net_todo }}" href="{{ url_for('network') }}?{{ qs(v=None, kind=None, only='todo' if net_todo else None) }}">
+    <div class="card-label">접속 검사 조치 필요</div>
+    {% if net_todo is not none %}
+    <div class="card-num {{ 'bad-text' if net_todo }}">{{ net_todo|length }}</div>
+    <div class="muted small">위치 {{ net.locs|length }}곳 · 최근 검사 {{ net.at|ago }}</div>
+    {% else %}
+    <div class="card-num muted">-</div>
+    <div class="muted small">아직 검사 안 함 (클릭해서 실행)</div>
+    {% endif %}
+  </a>
+  {% if has_aws %}
+  <a class="card {{ 'zero' if not s3_public }}" href="{{ url_for('s3') }}?{{ qs(show='public' if s3_public else None) }}">
+    <div class="card-label">S3 퍼블릭 가능</div>
+    <div class="card-num {{ 'bad-text' if s3_public }}">{{ s3_public|length }}</div>
+    <div class="muted small">공개 정책 {{ s3_public|selectattr('public', 'equalto', 'public')|list|length }} · 차단 꺼짐 {{ s3_public|selectattr('public', 'equalto', 'open')|list|length }}</div>
+  </a>
+  <a class="card {{ 'zero' if not fn_runtime }}" href="{{ url_for('lambdas') }}?{{ qs(show='deprecated' if n_dep else ('ending' if fn_runtime else None)) }}">
+    <div class="card-label">Lambda 런타임 지원 종료</div>
+    <div class="card-num {{ 'bad-text' if n_dep else ('warn-text' if fn_runtime) }}">{{ fn_runtime|length }}</div>
+    <div class="muted small">종료됨 {{ n_dep }} · 종료 임박 {{ fn_runtime|length - n_dep }}</div>
+  </a>
+  <a class="card {{ 'zero' if not fn_errors }}" href="{{ url_for('lambdas') }}?{{ qs(show='errors') }}">
+    <div class="card-label">Lambda 24시간 오류</div>
+    <div class="card-num {{ 'warn-text' if fn_errors }}">{{ fn_errors|length }}</div>
+    <div class="muted small">오류가 난 함수</div>
+  </a>
+  {% endif %}
+</section>
+
+<h2>계정 · 리전별 현황 {{ fetched(snap, ['rds', 'ec2', 'vm', 'route53', 'logs', 'dms', 'maint', 'recs', 'elb', 's3', 'lambda', 'events', 'sg',
+                     'ali_rds', 'ali_polardb', 'ali_mongo', 'ali_ecs', 'ali_dts']) }}</h2>
+<table class="grid">
+  <thead><tr>
+    <th>계정</th><th>리전</th>{% if has_aws %}<th class="num">RDS</th><th class="num">Aurora</th><th class="num">DocDB</th><th class="num">EC2 DB</th>{% endif %}{% if vms %}<th class="num">VM DB</th>{% endif %}{% for k in ali_kinds %}<th class="num">{{ kind(k) }}</th>{% endfor %}
+    <th class="num">{{ term('cluster') }}</th>
+    {% if has_aws %}<th class="num" title="Route 53 레코드가 연결되지 않은 DB">{{ term('private_dns', '도메인 없음') }}</th>
+    <th class="num" title="CloudWatch 로그 내보내기/로그 그룹이 없는 DB">{{ term('db_log', '로그 없음') }}</th>
+    <th class="num">로그 그룹</th><th class="num" title="보관 기간이 설정되지 않은 로그 그룹">무기한 보관</th><th class="num">로그 용량</th>
+    <th class="num">{{ term('rep_instance', '복제 인스턴스 (DMS)') }}</th><th class="num">{{ term('rep_task', '복제 작업 (DMS)') }}</th><th class="num">{{ term('rep_task', '복제 오류 (DMS)') }}</th>
+    <th class="num">S3 버킷</th><th class="num">S3 용량</th><th class="num">Lambda</th><th class="num" title="DB 에 연결되는 Lambda (환경변수 호스트 또는 보안그룹 허용)">Lambda→DB</th>{% endif %}
+    {% if has_ali %}<th class="num">{{ term('rep_task', '복제 작업 (DTS)') }}</th><th class="num">{{ term('rep_task', '복제 오류 (DTS)') }}</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for r in summary %}
+  <tr>
+    <td>{{ r.account }}</td><td>{{ r.region }}</td>
+    {% for k in KS + ['clusters'] %}<td class="num {{ 'muted' if not r[k] }}">{{ r[k] or 0 }}</td>{% endfor %}
+    {% if has_aws %}
+    <td class="num {{ 'warn-text' if r.no_domain else 'muted' }}">{{ r.no_domain }}</td>
+    <td class="num {{ 'warn-text' if r.no_logs else 'muted' }}">{{ r.no_logs }}</td>
+    <td class="num">{{ r.log_groups }}</td>
+    <td class="num {{ 'warn-text' if r.log_never_expire else 'muted' }}">{{ r.log_never_expire }}</td>
+    <td class="num">{{ r.log_bytes|bytes }}</td>
+    <td class="num">{{ r.dms_instances }}</td><td class="num">{{ r.dms_tasks }}</td>
+    <td class="num {{ 'bad-text' if r.dms_failed else 'muted' }}">{{ r.dms_failed }}</td>
+    <td class="num {{ 'muted' if not r.s3 }}">{{ r.s3 }}</td><td class="num {{ 'muted' if not r.s3_bytes }}">{{ r.s3_bytes|bytes if r.s3_bytes else '-' }}</td>
+    <td class="num {{ 'muted' if not r.lambdas }}">{{ r.lambdas }}</td><td class="num {{ 'muted' if not r.lambda_db }}">{{ r.lambda_db }}</td>
+    {% endif %}
+    {% if has_ali %}<td class="num {{ 'muted' if not r.dts_jobs }}">{{ r.dts_jobs or 0 }}</td><td class="num {{ 'bad-text' if r.dts_failed else 'muted' }}">{{ r.dts_failed or 0 }}</td>{% endif %}
+  </tr>
+  {% else %}
+  <tr><td colspan="20" class="muted">조회된 리소스가 없습니다.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="cols">
+  <section>
+    <h2>보안취약점 긴급 DB <span class="muted small">{{ sec.urgent|length if sec else '…' }}</span></h2>
+    {% if not sec %}<p class="muted">분석 중 — 잠시 후 새로 고침</p>
+    {% elif sec.urgent %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>DB</th><th>엔진</th><th>사유</th></tr>
+      {% for r in sec.urgent[:10] %}
+      <tr><td>{{ r.account }}<br><span class="muted">{{ r.region }}</span></td>
+        <td>{{ db_link(r) }}</td><td class="nowrap">{{ r.engine }} {{ r.version }}</td>
+        <td class="clip">{{ r.urgent_reasons|join(' · ') }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if sec.urgent|length > 10 %}<p class="small"><a href="{{ url_for('versions') }}?{{ qs(v='urgent', kind=None) }}">전체 {{ sec.urgent|length }}건 보기</a></p>{% endif %}
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    {% if has_aws %}
+    <h2>오류 상태의 {{ term('rep_task') }} (DMS) <span class="muted small">{{ failed|length }}</span></h2>
+    {% if failed %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>{{ term('rep_task') }}</th><th>상태</th><th>마지막 오류</th></tr>
+      {% for t in failed %}
+      <tr><td>{{ t.account }}<br><span class="muted">{{ t.region }}</span></td>
+        <td><a href="{{ url_for('dms_task', acct=t.account, rgn=t.region, arn=t.arn) }}">{{ t.id }}</a></td>
+        <td>{{ badge(t.status) }}</td>
+        <td><div class="clip">{{ t.last_failure or t.stop_reason or '-' }}</div>{% if t.error_at_ms and t.log_group %}<a class="small" href="{{ url_for('log_view', acct=t.account, rgn=t.region, group=t.log_group, stream=t.log_stream, at=t.error_at_ms, before=10, after=5, why=t.error_at_src) }}" title="{{ t.error_at_src }} 기준 전 10분 ~ 후 5분 CloudWatch 로그">▸ {{ t.error_at|dt }} 전후 로그</a>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">없음</p>{% endif %}
+    {% endif %}
+
+    <h2>접속 검사 조치 필요 <span class="muted small">{{ net_todo|length if net_todo is not none else '-' }}</span></h2>
+    {% if net_todo is none %}<p class="muted">아직 검사 안 함 — <a href="{{ url_for('network') }}?{{ qs(v=None, kind=None) }}">접속 검사</a> 화면을 열면 실행됩니다</p>
+    {% elif net_todo %}
+    <table class="grid small">
+      <tr><th>검사 위치</th><th>계정/리전</th><th>DB</th><th>대상</th><th>판정</th></tr>
+      {% for r in net_todo[:10] %}
+      <tr><td class="nowrap"><a href="{{ url_for('network') }}?{{ qs(loc=r.loc, v=None, kind=None) }}">{{ net.locs.get(r.loc, r.loc) }}</a></td>
+        <td>{{ r.account }}<br><span class="muted">{{ r.region }}</span></td>
+        <td><a href="{{ url_for('db_detail', key=r.key) }}">{{ r.label }}</a></td>
+        <td class="mono nowrap">{{ r.host }}:{{ r.port }}</td>
+        <td class="{{ r.verdict_cls }}-text">{{ r.verdict_text }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if net_todo|length > 10 %}<p class="small"><a href="{{ url_for('network') }}?{{ qs(v=None, kind=None, only='todo') }}">전체 {{ net_todo|length }}건 보기</a></p>{% endif %}
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    {% if has_aws %}
+    <h2>보관 기간 무기한 로그 그룹 (용량순) <span class="muted small">{{ snap.logs|rejectattr('retention_days')|list|length }}</span></h2>
+    {% if never %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>로그 그룹</th><th class="num">용량</th></tr>
+      {% for g in never %}
+      <tr><td>{{ g.account }}<br><span class="muted">{{ g.region }}</span></td><td>{{ log_link(g) }}</td>
+        <td class="num">{{ g.stored_bytes|bytes }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">없음</p>{% endif %}
+    {% endif %}
+  </section>
+
+  <section>
+    {% if has_ali %}
+    <h2>오류 상태의 {{ term('rep_task') }} (DTS) <span class="muted small">{{ dts_failed|length }}</span></h2>
+    {% if dts_failed %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>{{ term('rep_task') }}</th><th>상태</th><th>오류</th></tr>
+      {% for j in dts_failed[:10] %}
+      <tr><td>{{ j.account }}<br><span class="muted">{{ j.region }}</span></td>
+        <td><a href="{{ url_for('replication') }}?{{ qs(src='dts') }}">{{ j.name or j.id }}</a></td>
+        <td>{{ badge(j.status_norm) }}</td><td class="clip" title="{{ j.error }}">{{ j.error or '-' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">없음</p>{% endif %}
+    {% endif %}
+    {% if has_aws %}
+    <h2>내부 도메인이 없는 DB <span class="muted small">{{ no_domain|length }}</span></h2>
+    {% if no_domain %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>유형</th><th>DB</th><th>{{ term('endpoint') }}</th></tr>
+      {% for d in no_domain %}
+      <tr><td>{{ d.account }}<br><span class="muted">{{ d.region }}</span></td><td>{{ kind(d.kind) }}</td>
+        <td>{{ db_link(d) }}</td><td class="mono clip">{{ d.endpoint or d.private_ip or '-' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    <h2>대상 DB 를 찾을 수 없는 도메인 <span class="muted small">{{ orphan|length }}</span></h2>
+    <p class="muted small">RDS/DocDB 엔드포인트를 가리키지만 조회된 DB 와 일치하지 않는 레코드 (삭제된 DB 또는 미등록 계정)</p>
+    {% if orphan %}
+    <table class="grid small">
+      <tr><th>계정</th><th>레코드</th><th>값</th></tr>
+      {% for r in orphan %}
+      <tr><td>{{ r.account }}</td><td>{{ r.name }}</td><td class="mono clip">{{ r['values']|join(', ') }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    <h2>퍼블릭 가능 S3 버킷 <span class="muted small">{{ s3_public|length }}</span></h2>
+    {% if s3_public %}
+    <table class="grid small">
+      <tr><th>계정</th><th>버킷</th><th>상태</th><th class="num">용량</th></tr>
+      {% for b in s3_public[:10] %}
+      <tr><td>{{ b.account }}<br><span class="muted">{{ b.region }}</span></td><td class="mono">{{ b.name }}</td>
+        <td class="nowrap">{% if b.public == 'public' %}<span class="cat cat-bad">공개 정책</span>{% else %}<span class="cat cat-warn">차단 꺼짐</span>{% endif %}</td>
+        <td class="num">{{ b.size_bytes|bytes if b.size_bytes is not none else '-' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if s3_public|length > 10 %}<p class="small"><a href="{{ url_for('s3') }}?{{ qs(show='public') }}">전체 {{ s3_public|length }}건 보기</a></p>{% endif %}
+    {% elif s3_denied and not snap.s3 %}<p class="muted">S3 조회 권한 없음 ({{ s3_denied|map('first')|join(', ') }})</p>
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    <h2>지원 종료(임박) 런타임 Lambda <span class="muted small">{{ fn_runtime|length }}</span></h2>
+    {% if fn_runtime %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>함수</th><th>런타임</th><th class="num">24h 호출</th></tr>
+      {% for f in fn_runtime[:10] %}
+      <tr><td>{{ f.account }}<br><span class="muted">{{ f.region }}</span></td>
+        <td><a href="{{ url_for('lambdas') }}?{{ qs(show=None) }}#{{ f.name }}">{{ f.name }}</a>{% if f.db_links %} <span class="muted" title="DB 에 연결되는 함수">DB</span>{% endif %}</td>
+        <td><span class="cat {{ 'cat-bad' if f.runtime_status == 'deprecated' else 'cat-warn' }}">{{ f.runtime }}</span></td>
+        <td class="num">{{ '{:,}'.format(f.invocations|int) if f.invocations is not none else '-' }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if fn_runtime|length > 10 %}<p class="small"><a href="{{ url_for('lambdas') }}?{{ qs(show='deprecated' if n_dep else 'ending') }}">전체 {{ fn_runtime|length }}건 보기</a></p>{% endif %}
+    {% elif fn_denied and not snap.lambdas %}<p class="muted">Lambda 조회 권한 없음 ({{ fn_denied|map('first')|join(', ') }})</p>
+    {% else %}<p class="muted">없음</p>{% endif %}
+
+    <h2>24시간 내 오류가 난 Lambda <span class="muted small">{{ fn_errors|length }}</span></h2>
+    {% if fn_errors %}
+    <table class="grid small">
+      <tr><th>계정/리전</th><th>함수</th><th class="num">호출</th><th class="num">오류</th><th class="num">스로틀</th></tr>
+      {% for f in fn_errors[:10] %}
+      <tr><td>{{ f.account }}<br><span class="muted">{{ f.region }}</span></td>
+        <td><a href="{{ url_for('lambdas') }}?{{ qs(show=None) }}#{{ f.name }}">{{ f.name }}</a></td>
+        <td class="num">{{ '{:,}'.format(f.invocations|int) if f.invocations is not none else '-' }}</td>
+        <td class="num bad-text">{{ '{:,}'.format(f.errors|int) }}</td>
+        <td class="num {{ 'muted' if not f.throttles }}">{{ (f.throttles or 0)|int }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if fn_errors|length > 10 %}<p class="small"><a href="{{ url_for('lambdas') }}?{{ qs(show='errors') }}">전체 {{ fn_errors|length }}건 보기</a></p>{% endif %}
+    {% elif fn_denied and not snap.lambdas %}<p class="muted">Lambda 조회 권한 없음</p>
+    {% else %}<p class="muted">없음</p>{% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

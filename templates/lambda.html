@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toolbar, db_link, retention, issues, explain, fetched, done_at %}
+{% block title %}Lambda 함수{% endblock %}
+{% block content %}
+{% set perm = 'lambda:ListFunctions' %}
+{% include "_denied_notice.html" %}
+<h1>Lambda 함수 <span class="muted small">{{ rows|length }}개</span> {{ fetched(snap, ['lambda', 'sg']) }}
+  {%- set mats = rows|selectattr('metrics_at')|map(attribute='metrics_at')|list %}
+  {% if mats %}{{ done_at(mats|min, '지표 조회', '24시간 호출·오류·스로틀·실행시간 (CloudWatch GetMetricData 는 지표 수만큼 과금되어 긴 주기로 조회)', snap.lambda_metrics_period) }}{% endif %}</h1>
+{{ issues([
+  {'lv': 'bad', 'label': '지원 종료 런타임', 'n': flags.deprecated, 'href': '?' ~ qs(show=None if show == 'deprecated' else 'deprecated')},
+  {'lv': 'warn', 'label': '지원 종료 임박', 'n': flags.ending, 'href': '?' ~ qs(show=None if show == 'ending' else 'ending')},
+  {'lv': 'warn', 'label': '24시간 내 오류', 'n': flags.errors, 'href': '?' ~ qs(show=None if show == 'errors' else 'errors')},
+  {'lv': 'info', 'label': '로그 보관 무기한', 'n': flags.nolog, 'href': '?' ~ qs(show=None if show == 'nolog' else 'nolog')},
+], '지원 종료 런타임·오류가 난 함수가 없습니다') }}
+{% call explain() %}<p>함수 설정과 최근 24시간 호출·오류(CloudWatch)를 보여줍니다.
+  <b>연결된 DB</b>는 환경변수 값에 들어 있는 DB 엔드포인트·IP·내부 도메인, 그리고 DB 보안그룹이 함수의 보안그룹을 허용하는지로 찾습니다.
+  환경변수 <b>값은 저장하거나 표시하지 않고</b> 키 이름만 보여줍니다. 지원 종료 → 종료 임박 → 오류 함수가 위에 옵니다.</p>{% endcall %}
+
+<div class="summary-row">
+  <a class="cat {{ 'on' if not show }}" href="?{{ qs(show=None) }}">전체 <b>{{ total }}</b></a>
+  {% for k, t, cls in [('db', 'DB 연결', ''), ('deprecated', '지원 종료 런타임', 'cat-bad'), ('ending', '지원 종료 임박', 'cat-warn'), ('errors', '24시간 내 오류', 'cat-warn'), ('nolog', '로그 보관 무기한', ''), ('vpc', 'VPC 연결', '')] %}
+  {% if flags[k] %}<a class="cat {{ cls }} {{ 'on' if show == k }}" href="?{{ qs(show=k) }}">{{ t }} <b>{{ flags[k] }}</b></a>{% endif %}{% endfor %}
+</div>
+
+{% if runtimes %}
+<p class="small">런타임:
+  {% for rt, n, st in runtimes %}<span class="cat {{ 'cat-bad' if st == 'deprecated' else ('cat-warn' if st == 'ending' else '') }}" title="{{ {'deprecated': '지원 종료', 'ending': '지원 종료 임박', 'image': '컨테이너 이미지', 'ok': '지원 중'}[st] }}">{{ rt }} {{ n }}</span>{% endfor %}
+  <span class="muted">· 기준은 <code>lambda.deprecated_runtimes / ending_runtimes</code> 로 바꿀 수 있습니다.</span></p>
+{% endif %}
+
+{{ toolbar('lmt', '함수, 런타임, 역할, DB 검색...') }}
+<div class="scroll">
+<table class="grid sortable small" id="lmt">
+  <thead><tr>
+    <th>계정</th><th>리전</th><th>함수</th><th>런타임</th><th class="num">메모리(MB)</th><th class="num">제한 시간(초)</th>
+    <th class="num">호출 24h</th><th class="num">오류 24h</th><th class="num">스로틀 24h</th><th class="num">최대 실행(ms)</th>
+    <th>연결된 DB</th><th>VPC</th><th>환경변수 키</th><th>로그 보관</th><th>역할</th><th>수정</th>
+  </tr></thead>
+  <tbody>
+  {% for f in rows %}
+  <tr id="{{ f.name }}">
+    <td class="nowrap">{{ f.account }}</td><td class="nowrap">{{ f.region }}</td>
+    <td class="nowrap mono" title="{{ f.description }}">{{ f.name }}</td>
+    <td class="nowrap">{% if f.runtime_status == 'deprecated' %}<span class="cat cat-bad" title="지원 종료 — 보안 패치 없음">{{ f.runtime }}</span>
+      {% elif f.runtime_status == 'ending' %}<span class="cat cat-warn" title="지원 종료 임박">{{ f.runtime }}</span>
+      {% else %}{{ f.runtime }}{% endif %} <span class="muted">{{ f.arch }}</span></td>
+    <td class="num">{{ f.memory }}</td><td class="num">{{ f.timeout }}</td>
+    <td class="num" data-v="{{ f.invocations if f.invocations is not none else -1 }}">{{ '{:,}'.format(f.invocations) if f.invocations is not none else '?' }}</td>
+    <td class="num" data-v="{{ f.errors if f.errors is not none else -1 }}">{% if f.errors %}<span class="bad-text">{{ '{:,}'.format(f.errors) }}</span>{% elif f.errors is none %}?{% else %}0{% endif %}</td>
+    <td class="num" data-v="{{ f.throttles if f.throttles is not none else -1 }}">{% if f.throttles %}<span class="warn-text">{{ '{:,}'.format(f.throttles) }}</span>{% elif f.throttles is none %}?{% else %}0{% endif %}</td>
+    <td class="num">{{ '{:,.0f}'.format(f.max_duration_ms) if f.max_duration_ms else '-' }}{% if f.max_duration_ms and f.timeout and f.max_duration_ms > f.timeout * 800 %} <span class="warn-text" title="제한 시간의 80% 초과">!</span>{% endif %}</td>
+    <td class="nowrap">{% for l in f.db_links %}{% if l.db_key in snap.db_by_key %}{{ db_link(snap.db_by_key[l.db_key]) }}{% else %}{{ l.db_label }}{% endif %} <span class="muted">{{ l.via|join(', ') }}</span><br>{% else %}<span class="muted">-</span>{% endfor %}</td>
+    <td class="small nowrap">{% if f.vpc_id %}{{ f.vpc_id }}<br><span class="muted">SG {{ f.security_groups|join(', ') }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+    <td class="small">{{ f.env_keys|join(', ') or '-' }}</td>
+    <td class="nowrap">{% if f.log_exists %}{{ retention(f.log_retention) }}{% else %}<span class="muted">로그 없음</span>{% endif %}</td>
+    <td class="small mono">{{ f.role }}</td>
+    <td class="nowrap">{{ f.last_modified.strftime('%Y-%m-%d') if f.last_modified else '-' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
