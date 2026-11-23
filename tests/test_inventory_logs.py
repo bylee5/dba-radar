@@ -128,6 +128,30 @@ class InventoryPageTest(unittest.TestCase):
         self.assertNotIn('class="db-err-link"', body)
 
 
+    def test_column_order(self):
+        """기본 보기: 로그 내보내기 · 백업 보관이 앞, 스토리지 · 게스트 OS 는 뒤."""
+        body = self.client.get("/inventory").get_data(as_text=True)
+        head = re.search(r"<thead>(.*?)</thead>", body, re.S).group(1)
+        names = [re.sub(r"<[^>]+>", "", h).strip() for h in re.findall(r"<th[^>]*>(.*?)</th>", head, re.S)]
+        idx = {n: i for i, n in enumerate(names)}
+        self.assertLess(idx["로그 내보내기"], idx["포트"])
+        self.assertLess(idx["백업 보관(일)"], idx["포트"])
+        self.assertLess(idx["로그 내보내기"], idx["백업 보관(일)"])
+        self.assertEqual(names[-2:], ["스토리지", "게스트 OS"], names)
+
+    def test_column_counts_match(self):
+        """모든 컬럼 묶음에서 제목 칸 수와 각 행의 칸 수가 같아야 한다."""
+        for cols in ("basic", "network", "config", "storage", "monitor", "backup", "all"):
+            for cloud in ("", "aws", "ali", "vm"):
+                with self.subTest(cols=cols, cloud=cloud):
+                    body = self.client.get(f"/inventory?cols={cols}&cloud={cloud}").get_data(as_text=True)
+                    table = re.search(r'<table class="grid sortable inv" id="inv">(.*?)</table>', body, re.S).group(1)
+                    head, rows = table.split("</thead>")
+                    n = len(re.findall(r"<th[\s>]", head))
+                    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", rows, re.S):
+                        self.assertEqual(len(re.findall(r"<td[\s>]", tr)), n)
+
+
 if __name__ == "__main__":
     unittest.main()
 

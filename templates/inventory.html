@@ -66,8 +66,8 @@
 <table class="grid sortable inv" id="inv">
   <thead><tr>
     <th class="pin">DB 식별자</th><th>계정 · 리전</th><th>유형</th><th>상태</th><th>엔진</th><th>{{ term('spec') }}</th>
-    {% if HV %}{% if not N %}<th>IP</th>{% endif %}<th title="서버 설치형 DB 의 운영체제&#10;VM: VMware Tools 가 알려 주는 게스트 OS&#10;ECS: 인스턴스 OS 이름&#10;EC2: 플랫폼">게스트 OS</th>{% endif %}
-    {% if B %}<th>스토리지</th><th>포트</th><th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th><th>{{ term('db_log', '로그 내보내기') }}</th><th>{{ term('encrypted') }}</th><th class="num">{{ term('backup_days') }}</th>{% endif %}
+    {% if HV and not B and not N %}<th>IP</th>{% endif %}
+    {% if B %}<th>{{ term('db_log', '로그 내보내기') }}</th><th class="num">{{ term('backup_days') }}</th><th>{{ term('encrypted') }}</th><th>포트</th><th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th>{% if HV and not N %}<th>IP</th>{% endif %}<th>스토리지</th>{% endif %}
     {% if N %}<th>{{ term('endpoint') }}</th><th>IP</th>{% if not B %}<th>포트</th>{% endif %}<th>{{ term('vpc') }}</th>{% if not B %}<th>{{ term('acl') }}</th><th>{{ term('private_dns') }}</th>{% endif %}<th>{{ term('lb') }}</th><th>{{ term('ha') }}</th>{% endif %}
     {% if C %}<th>{{ term('cpu_mem') }}</th>{% if not N %}<th>{{ term('ha') }}</th>{% endif %}<th>{{ term('param_group') }}</th><th>{{ term('option_group') }}</th><th>{{ term('deletion_protection') }}</th><th>{{ term('commit') }}</th><th>마스터 사용자</th><th>{{ term('maint_window') ~ ' (KST)' }}</th>{% endif %}
     {% if S %}<th>스토리지 유형</th><th class="num">할당(GiB)</th><th class="num">IOPS</th><th class="num">처리량(MiB/s)</th>
@@ -75,6 +75,7 @@
     {% if M %}<th>모니터링 유형</th><th>DB 카운터 지표 (PI)</th><th>PI 보존 기간</th><th>향상된 모니터링</th><th>IAM DB 인증</th>{% endif %}
     {% if K %}<th>마이너 버전 자동 업그레이드</th><th>{{ term('backup', '자동 백업') }}</th>{% if not B %}<th class="num">{{ term('backup_days') }}</th>{% endif %}<th>{{ term('backup_window') ~ ' (KST)' }}</th>
     <th>가장 이른 복원 가능</th><th>최근 복원 가능</th><th class="num">{{ term('snapshot', '자동 스냅샷') }}</th><th class="num">{{ term('snapshot', '수동 스냅샷') }}</th><th>{{ term('snapshot', '최근 스냅샷') }}</th><th>태그 복사</th>{% endif %}
+    {% if HV %}<th title="서버 설치형 DB 의 운영체제&#10;VM: VMware Tools 가 알려 주는 게스트 OS&#10;ECS: 인스턴스 OS 이름&#10;EC2: 플랫폼">게스트 OS</th>{% endif %}
   </tr></thead>
   <tbody>
   {% for d in dbs %}{% set ec2 = d.kind in ('EC2', 'VM', 'ECS') %}{% set member = d.cluster_id %}
@@ -97,16 +98,11 @@
       {%- for x in d.extra_engines or [] %}<br><span class="extra-eng" title="포트 {{ x.port }} 도 열려 있음">+ {{ x.engine }}{% if x.version %} <span class="muted">{{ x.version }}</span>{% endif %}</span>{% endfor %}</td>
     <td class="nowrap small" title="{{ d.spec or '' }}">{{ d['class'] or '-' }}</td>
     {% set c_ip %}{% if d.private_ip %}{{ d.private_ip }}{% if d.public_ip %} <span class="warn-text" title="공인 IP {{ d.public_ip }}">공인</span>{% endif %}{% elif d.kind == 'VM' and not d.tools_ok %}<span class="muted" title="VMware Tools 가 없거나 실행 중이 아니어서 IP 를 알 수 없음">Tools 없음</span>{% else %}<span class="muted">-</span>{% endif %}{% endset %}
-    {% if HV %}{% if not N %}<td class="mono small nowrap">{{ c_ip }}</td>{% endif %}
-    <td class="small nowrap">{% if d.os %}<span class="one os" title="{{ d.os }}">{{ d.os|replace(' (64-bit)', '')|replace('Microsoft ', '') }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>{% endif %}
+    {% if HV and not B and not N %}<td class="mono small nowrap">{{ c_ip }}</td>{% endif %}
     {% set c_port %}{% if cl and cl.port and cl.port == d.port %}{{ same(d.port) }}{% else %}{{ d.port or '-' }}{% for x in d.extra_engines or [] %}<br><span class="extra-eng" title="{{ x.engine }}">+ {{ x.port }}</span>{% endfor %}{% endif %}{% endset %}
     {% set c_sg %}{% if cl and cl.security_groups and cl.security_groups|sort == d.security_groups|sort %}{{ same(d.security_groups|join(', ')) }}{% elif cloud_of(d) == 'ali' and not d.security_groups and d.whitelist %}<span class="small muted">화이트리스트</span> {{ oneline(d.whitelist) }}{% elif cloud_of(d) == 'vm' %}<span class="muted na" title="사내 방화벽 규칙은 수집하지 않음">해당 없음</span>{% else %}{{ sglist(d.security_groups) }}{% endif %}{% endset %}
     {% set c_dom %}{% if d.domains %}{{ oneline(d.domains|map(attribute='name')|list) }}{% elif member %}<span class="muted">-</span>{% elif cloud_of(d) == 'vm' %}<span class="muted na" title="{{ '알리바바 PrivateZone 은 수집하지 않음' if cloud_of(d) == 'ali' else '사내 DNS 는 수집하지 않음' }}">해당 없음</span>{% else %}<span class="warn-text">없음</span>{% endif %}{% endset %}
     {% if B %}
-    <td class="small nowrap">{% if member and d.kind != 'RDS' %}<span class="muted">(클러스터)</span>{% else %}{{ d.storage or '-' }}{% if d.max_storage %} <span class="muted" title="스토리지 자동 조정 최대 {{ d.max_storage }} GiB">⇡{{ d.max_storage }}</span>{% endif %}{% endif %}</td>
-    <td>{{ c_port }}</td>
-    <td class="small nowrap">{{ c_sg }}</td>
-    <td class="small nowrap">{{ c_dom }}</td>
     {% set ll = log_links.get(d.key) %}
     <td class="small nowrap log-cell">
       {%- if ll and ll.groups %}
@@ -119,8 +115,13 @@
       {%- elif member %}<span class="muted" title="클러스터 단위로 내보냄">〃</span>
       {%- elif cloud_of(d) != 'aws' %}<span class="muted na" title="{{ '알리바바 SLS 로그는 수집하지 않음' if cloud_of(d) == 'ali' else '사내 서버 로그는 수집하지 않음' }}">해당 없음</span>
       {%- else %}<span class="warn-text">없음</span>{% endif %}</td>
-    <td>{% if cl and cl.encrypted == d.encrypted %}{{ same(d.encrypted|yn) }}{% else %}{{ d.encrypted|yn }}{% endif %}</td>
     <td class="num">{% if member and d.kind != 'RDS' %}<span class="muted" title="클러스터 설정을 따름">〃</span>{% else %}{{ d.backup_retention if d.backup_retention is not none else '-' }}{% endif %}</td>
+    <td>{% if cl and cl.encrypted == d.encrypted %}{{ same(d.encrypted|yn) }}{% else %}{{ d.encrypted|yn }}{% endif %}</td>
+    <td>{{ c_port }}</td>
+    <td class="small nowrap">{{ c_sg }}</td>
+    <td class="small nowrap">{{ c_dom }}</td>
+    {% if HV and not N %}<td class="mono small nowrap">{{ c_ip }}</td>{% endif %}
+    <td class="small nowrap">{% if member and d.kind != 'RDS' %}<span class="muted">(클러스터)</span>{% else %}{{ d.storage or '-' }}{% if d.max_storage %} <span class="muted" title="스토리지 자동 조정 최대 {{ d.max_storage }} GiB">⇡{{ d.max_storage }}</span>{% endif %}{% endif %}</td>
     {% endif %}
 
     {% if N %}
@@ -186,6 +187,7 @@
     <td class="small">{% if ec2 or d.copy_tags_to_snapshot is none %}<span class="muted">-</span>{% else %}{{ d.copy_tags_to_snapshot|yn }}{% endif %}</td>
     {% endif %}
     {% endif %}
+    {% if HV %}<td class="small nowrap">{% if d.os %}<span class="one os" title="{{ d.os }}">{{ d.os|replace(' (64-bit)', '')|replace('Microsoft ', '') }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>{% endif %}
   </tr>
   {% endfor %}
   </tbody>
