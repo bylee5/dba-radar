@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from .alerts import EVENTS, SEVERITY_RANK
 from .dedup import REPEAT_CHOICES
 from .metrics import DEFAULT_RULES, METRICS, TARGET_KINDS
+from .policy import form_id
 
 SETTINGS_FILE = "notify-settings.json"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
@@ -76,6 +77,35 @@ def meta(data_dir: str) -> dict:
         return {"updated_at": d.get("updated_at"), "updated_by": d.get("updated_by", "")}
     except (OSError, ValueError):
         return {}
+
+
+def policy_from_form(form, pid: str, label: str, errors: list[str]) -> dict:
+    """알림별 정책 입력 → {repeat_hours?, resolved?, quiet_hours?} (공통 따름 항목은 빠짐)."""
+    f = form_id(pid)
+    get = lambda k: (form.get(f"p_{f}_{k}") or "").strip()  # noqa: E731
+    out = {}
+    rep = get("repeat")
+    if rep:
+        try:
+            v = float(rep)
+            if v not in [c for c, _ in REPEAT_CHOICES]:
+                raise ValueError
+            out["repeat_hours"] = v
+        except ValueError:
+            errors.append(f"{label}: 반복 주기는 목록에서 고르세요.")
+    res = get("resolved")
+    if res in ("1", "0"):
+        out["resolved"] = res == "1"
+    mode = get("quiet") or "inherit"
+    if mode == "none":
+        out["quiet_hours"] = ""
+    elif mode == "custom":
+        qs, qe = get("qs"), get("qe")
+        if not (TIME_RE.match(qs) and TIME_RE.match(qe)) or qs == qe:
+            errors.append(f"{label}: 조용한 시간은 시작 · 끝을 모두 HH:MM 으로, 서로 다르게 입력하세요.")
+        else:
+            out["quiet_hours"] = f"{qs}-{qe}"
+    return out
 
 
 def from_form(form) -> tuple[dict, list[str]]:
@@ -188,9 +218,18 @@ def from_form(form) -> tuple[dict, list[str]]:
             errors.append(f"{label}: 규칙 ID 는 영문 · 숫자 · - _ 만.")
         rule_ids.add(rid)
         accounts = [a.strip() for a in get(p + "accounts", "*").split(",") if a.strip()] or ["*"]
-        rules.append({"id": rid, "name": name or f'{METRICS[metric]["name"]} {op} {thr}', "metric": metric, "op": op,
-                      "threshold": threshold, "minutes": minutes, "kinds": kinds, "accounts": accounts,
-                      "severity": sev, "enabled": bool(form.get(p + "enabled"))})
+        rule = {"id": rid, "name": name or f'{METRICS[metric]["name"]} {op} {thr}', "metric": metric, "op": op,
+                "threshold": threshold, "minutes": minutes, "kinds": kinds, "accounts": accounts,
+                "severity": sev, "enabled": bool(form.get(p + "enabled"))}
+        rule.update(policy_from_form(form, f"rule:{rid}", label, errors))   # 규칙별 반복 · 해소 · 조용한 시간
+        rules.append(rule)
+    event_policies = {}
+    for ev in EVENTS:
+        if ev == "metrics":
+            continue
+        pol = policy_from_form(form, f"event:{ev}", f"알림 '{EVENT_TEXT[ev].split(' (')[0]}'", errors)
+        if pol:
+            event_policies[ev] = pol
     try:
         log_lines = int(get("metric_logs_lines", "5"))
         if log_lines not in LOG_LINES:
@@ -202,7 +241,7 @@ def from_form(form) -> tuple[dict, list[str]]:
                    "mask": bool(form.get("metric_logs_mask"))}
     conf = {"base_url": base_url, "repeat_hours": repeat, "resolved": bool(form.get("resolved")), "quiet_hours": quiet,
             "max_items": max_items, "metric_interval_minutes": interval, "slack": routes, "rules": rules,
-            "metric_logs": metric_logs}
+            "metric_logs": metric_logs, "event_policies": event_policies}
     return conf, errors
 
 

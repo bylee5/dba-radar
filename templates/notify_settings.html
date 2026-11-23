@@ -37,7 +37,44 @@
 <form method="post" action="{{ url_for('notify_settings_save') }}" class="settings">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset {{ 'disabled' if not editable }}>
-  <h2>공통 · 반복 주기</h2>
+  <h2 id="status">알림별 상태 · 정책 <span class="muted small">상태는 지금 수집 결과(지표는 마지막 점검) 기준 · 정책을 비워 두면 아래 '공통' 설정을 따름</span></h2>
+  <div class="scroll">
+  <table class="grid small policy">
+    <thead><tr><th>알림</th><th>상태</th><th>받는 경로</th><th>반복 주기</th><th>해소 알림</th><th>조용한 시간</th></tr></thead>
+    <tbody>
+    {% for row in status_rows %}
+    {% set f = row.pid|replace(':', '-') %}{% set ov = pol_over(row.pid) %}
+    {% set qmode = 'inherit' if ov.quiet_hours is not defined else ('none' if not ov.quiet_hours else 'custom') %}
+    {% set qs_, _, qe_ = (ov.quiet_hours or '').partition('-') %}
+    <tr class="st-{{ row.state }}">
+      <td>{{ row.name }}{% if row.kind == 'rule' %} <span class="muted">지표</span>{% endif %}</td>
+      <td class="nowrap">
+        {% if row.state == 'ok' %}<span class="badge ok">✓ 정상</span>
+        {% elif row.state == 'problem' %}<details class="inline"><summary><span class="badge bad">● 문제 {{ row.count }}건</span><span class="muted small"> {% for s, t in (('bad', '심각'), ('warn', '주의'), ('info', '정보')) if row.by_sev[s] %}{{ t }} {{ row.by_sev[s] }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% if row.muted %} <span class="muted">(음소거 {{ row.muted }})</span>{% endif %}</summary>
+          <ul class="small">{% for a in row['items'][:30] %}<li>{{ SEV_ICON.get(a.severity) }} {% if a.path %}<a href="{{ a.path }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</li>{% endfor %}
+          {% if row['items']|length > 30 %}<li class="muted">… 외 {{ row['items']|length - 30 }}건</li>{% endif %}</ul></details>
+        {% elif row.state == 'info' %}<span class="badge info">{{ row.note }}</span>
+        {% elif row.state == 'pending' %}<span class="badge warn" title="{{ row.note }}">⌛ 점검 전</span>
+        {% else %}<span class="badge off" title="{{ row.note or '규칙 꺼짐' }}">○ 꺼짐</span>{% endif %}
+      </td>
+      <td class="small">{% if row.routes %}{{ row.routes|join(', ') }}{% else %}<span class="muted">{{ row.off_note or '받는 경로 없음' }}</span>{% endif %}</td>
+      <td><select name="p_{{ f }}_repeat"><option value="">공통 따름</option>{% for v, t in repeat_choices %}<option value="{{ v }}" {{ 'selected' if ov.repeat_hours is defined and (ov.repeat_hours|float) == (v|float) }}>{{ t }}</option>{% endfor %}</select></td>
+      <td><select name="p_{{ f }}_resolved"><option value="">공통 따름</option>
+        <option value="1" {{ 'selected' if ov.resolved is defined and ov.resolved }}>보냄</option>
+        <option value="0" {{ 'selected' if ov.resolved is defined and not ov.resolved }}>안 보냄</option></select></td>
+      <td class="nowrap"><select name="p_{{ f }}_quiet" class="qmode">
+          <option value="inherit" {{ 'selected' if qmode == 'inherit' }}>공통 따름</option>
+          <option value="none" {{ 'selected' if qmode == 'none' }}>항상 보냄 (조용한 시간 없음)</option>
+          <option value="custom" {{ 'selected' if qmode == 'custom' }}>직접 지정</option></select>
+        <input type="time" name="p_{{ f }}_qs" value="{{ qs_ if qmode == 'custom' }}"> ~ <input type="time" name="p_{{ f }}_qe" value="{{ qe_ if qmode == 'custom' }}"></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">예: '데이터 복제' 는 반복 1시간 · 항상 보냄, '권장사항 점검' 은 반복 1주일 · 해소 안 보냄. 새로 추가한 지표 규칙은 저장한 뒤 이 표에 나타납니다.</p>
+
+  <h2>공통 · 반복 주기 <span class="muted small">알림별로 따로 정하지 않으면 이 값을 씀</span></h2>
   <table class="form-grid small">
     <tr><th>사이트 주소</th><td><input type="url" name="base_url" value="{{ conf.base_url or '' }}" placeholder="https://dbaradar.example.com" size="40">
       <span class="muted">메시지의 항목을 누르면 이 사이트의 해당 화면으로 이동 (비우면 링크 없이 글자만)</span></td></tr>
@@ -160,7 +197,7 @@
   {% if p.error %}<p class="bad-text small">{{ p.error }}</p>
   {% elif p.baseline %}<p class="small muted">아직 시작 전 — 다음 판정 때 현재 문제 <b>{{ p.active|length }}건</b>을 기준점으로 기록하고 시작 안내 1건만 보냅니다.</p>
   {% else %}
-    {% if p.quiet %}<p class="small warn-text">지금은 조용한 시간이라 끝난 뒤 보냅니다.</p>{% endif %}
+    {% if p.held %}<p class="small warn-text">조용한 시간이라 보류 중인 알림 {{ p.held }}건 — 끝난 뒤 보냅니다.</p>{% endif %}
     {% if p.send or p.gone %}
     <table class="grid small">
       {% for a in p.send %}<tr><td>{{ SEV_ICON.get(a.severity) }}</td><td>{{ a.title }}<br><span class="muted">{{ a.text }}</span>{% if a.detail %}<pre class="detail">{{ a.detail }}</pre>{% endif %}</td>

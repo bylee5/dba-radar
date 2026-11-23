@@ -8,6 +8,7 @@ from flask import request
 from ...checks import run_checks
 from ...service import summarize
 from ..context import AWS_DB_SUFFIXES, account_cloud, filters, fsnap, page, sel_cloud, top_level
+from .. import core
 from ..core import VERSION_RESULT, app, svc
 from ..filters import days_until, status_class
 from .aws_pages import denied_errors
@@ -59,7 +60,14 @@ def dashboard():
     fn_runtime = sorted([f for f in fns if f["runtime_status"] in ("deprecated", "ending")],
                         key=lambda f: (f["runtime_status"] != "deprecated", f["account"], f["name"]))
     fn_errors = sorted([f for f in fns if f.get("errors")], key=lambda f: -(f["errors"] or 0))
+    alert_rows = []
+    if core.NOTIFIER is not None and core.NOTIFIER.all_routes:
+        try:  # 알림 상태 (알림 설정이 있을 때만)
+            alert_rows = core.NOTIFIER.status(svc().snapshot(), svc().history)
+        except Exception:  # noqa: BLE001
+            alert_rows = []
     return page("dashboard.html", snap=snap, summary=summarize(snap), never=never[:15], failed=failed,
+                alert_rows=alert_rows,
                 no_domain=no_domain, orphan=orphan, recent=recent, maint30=maint30, active_recs=active_recs,
                 checks_high=[c for c in checks if c["severity"] == "high"],
                 sec=sec, net=net, net_todo=net_todo, s3_public=s3_public, fn_runtime=fn_runtime, fn_errors=fn_errors,

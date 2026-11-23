@@ -37,6 +37,7 @@ from . import alerts as alerts_mod
 from . import config as config_mod
 from . import logs_attach
 from . import metrics as metrics_mod
+from . import policy as policy_mod
 from . import slack
 from .dedup import DedupStore, in_quiet
 
@@ -186,6 +187,46 @@ class Notifier:
         return {"dbs": len({d["key"] for d, _ in pairs}), "pairs": len(pairs), "queries": n, "active": self.metrics_enabled,
                 "monthly_usd": metrics_mod.monthly_cost(n, self.metric_interval)}
 
+    def status(self, snap: dict, history=None) -> list[dict]:
+        """알림(종류 · 지표 규칙)별 현재 상태: ok(정상) · problem(문제 N건) · off(꺼짐) · pending(점검 전).
+        변경 이력은 '문제' 가 아니라 최근 24시간 건수만 (info)."""
+        routes_for = lambda ev: [r for r in self.routes if ev in r.events]  # noqa: E731
+        rows = []
+        main = alerts_mod.build(snap, self.settings, [], ("replication", "checks", "collect_errors"))
+        for ev in alerts_mod.MAIN_EVENTS:
+            pid = f"event:{ev}"
+            row = {"pid": pid, "kind": "event", "event": ev, "name": config_mod.EVENT_TEXT.get(ev, ev).split(" (")[0],
+                   "routes": [r.name for r in routes_for(ev)], "items": []}
+            if ev == "changes":
+                n = len(history.changes(days=1)) if history is not None else 0
+                row.update(state="info", count=n, note=f"최근 24시간 변경 {n}건")
+            else:
+                items = [a for a in main if a["event"] == ev]
+                row.update(state="problem" if items else "ok", count=len(items), items=items)
+            if not row["routes"]:
+                row["off_note"] = "받는 경로 없음"
+            rows.append(row)
+        met_at = self.metric_status.get("at")
+        met = self.metric_status.get("alerts") or []
+        for rule in self.rules:
+            pid = f'rule:{rule["id"]}'
+            items = [a for a in met if a.get("policy") == pid]
+            row = {"pid": pid, "kind": "rule", "name": rule.get("name") or rule["id"], "rule": rule,
+                   "routes": [r.name for r in routes_for("metrics")], "items": items, "count": len(items)}
+            if not rule.get("enabled", True):
+                row["state"] = "off"
+            elif not met_at or not self.metrics_enabled:
+                row["state"] = "pending" if self.metrics_enabled else "off"
+                row["note"] = "아직 점검 전" if self.metrics_enabled else "받는 경로 없음"
+            else:
+                row["state"] = "problem" if items else "ok"
+            rows.append(row)
+        for row in rows:  # 심각도별 건수 · 음소거 중인 건수 (경로 하나라도)
+            row["by_sev"] = {s: sum(1 for a in row["items"] if a.get("severity") == s) for s in ("bad", "warn", "info")}
+            keys = {a["key"] for a in row["items"]}
+            row["muted"] = sum(1 for k in keys if any(r.store.muted(k) for r in self.all_routes))
+        return rows
+
     def preview(self, snap: dict, history=None) -> list[dict]:
         """지금 수집 결과로 계산했을 때 경로별로 보낼 알림 (보내지도 기록하지도 않음). 지표는 마지막 점검 결과."""
         out = []
@@ -199,10 +240,12 @@ class Notifier:
                 out.append({"route": r.name, "baseline": True, "active": [a for a in al if a["state"] != "once"],
                             "send": [], "gone": []})
                 continue
+            held: set = set()
             send, gone = r.store.plan(al, r.repeat_hours, r.resolved, self.clock(),
-                                      events=set(r.main_events()) | ({"metrics"} if self.metric_status.get("at") else set()))
+                                      events=set(r.main_events()) | ({"metrics"} if self.metric_status.get("at") else set()),
+                                      policy=lambda x, r=r: self.policy_for(r, x), quiet=self._quiet_fn(None), held=held)
             out.append({"route": r.name, "baseline": False, "active": al, "send": send, "gone": gone,
-                        "quiet": in_quiet(r.quiet_hours, self.tz), "muted": r.store.route_muted(self.clock())})
+                        "held": len(held), "muted": r.store.route_muted(self.clock())})
         return out
 
     # ------------------------------------------------------------------ 수집 후 판정
@@ -302,18 +345,35 @@ class Notifier:
                     self.metric_status = {"at": self.clock(), "errors": [f"{type(e).__name__}: {e}"[:200]]}
         threading.Thread(target=loop, name="notify-metrics", daemon=True).start()
 
+    # ------------------------------------------------------------------ 알림별 정책
+    def policy_for(self, r: Route, item: dict) -> dict:
+        """알림(또는 반복 방지 기록) → 반복 주기 · 해소 · 조용한 시간 (개별 값 > 경로 · 공통 값)."""
+        defaults = {"repeat_hours": r.repeat_hours, "resolved": r.resolved, "quiet_hours": r.quiet_hours}
+        return policy_mod.effective(self.conf, policy_mod.pid_of(item), defaults)
+
+    def _quiet_fn(self, now_dt):
+        return lambda spec: in_quiet(spec, self.tz, now_dt)
+
     # ------------------------------------------------------------------ 보내기
     def _deliver(self, r: Route, alerts: list[dict], events: set, now: float, now_dt, max_id=None, enrich=None) -> dict:
-        if in_quiet(r.quiet_hours, self.tz, now_dt):
-            return {"route": r.name, "skipped": "quiet_hours", "sent": 0}
         if r.store.route_muted(now):  # 경로 음소거: 보내지 않고 기록도 하지 않음 (끝난 뒤 계속되는 문제는 알림)
             return {"route": r.name, "skipped": "muted", "sent": 0}
-        send, gone = r.store.plan(alerts, r.repeat_hours, r.resolved, now, events)
+        held: set = set()
+        send, gone = r.store.plan(alerts, r.repeat_hours, r.resolved, now, events,
+                                  policy=lambda x: self.policy_for(r, x), quiet=self._quiet_fn(now_dt), held=held)
+        if max_id is not None:  # 조용한 시간이라 보류한 변경 이력은 다음에 다시 읽도록
+            held_ids = [int(k.split("|", 1)[1]) for k in held if k.startswith("chg|")]
+            if held_ids:
+                max_id = min(max_id, min(held_ids) - 1)
         if not send and not gone:
             if max_id is not None:
                 r.store.set_meta("last_change_id", max_id)
-            r.store.commit(alerts, [], [], now, events)
-            return {"route": r.name, "sent": 0, "resolved": 0}
+            r.store.commit(alerts, [], [], now, events, keep=held)
+            res = {"route": r.name, "sent": 0, "resolved": 0}
+            if held:
+                res["skipped"] = "quiet_hours"
+                res["held"] = len(held)
+            return res
         if enrich:
             enrich(send[:r.max_items])  # 실제로 보낼 알림에만 로그 첨부
         payload = slack.build_message(self.site, send, gone, self.base_url, r.max_items, r.channel)
@@ -322,8 +382,8 @@ class Notifier:
             return {"route": r.name, "sent": 0, "error": err}
         if max_id is not None:
             r.store.set_meta("last_change_id", max_id)
-        r.store.commit(alerts, send, gone, now, events)
-        return {"route": r.name, "sent": len(send), "resolved": len(gone)}
+        r.store.commit(alerts, send, gone, now, events, keep=held)
+        return {"route": r.name, "sent": len(send), "resolved": len(gone), "held": len(held)}
 
     @staticmethod
     def _with_channel(r: Route, msg: dict) -> dict:

@@ -433,3 +433,13 @@ form.inline-form { display: inline-flex; gap: 4px; align-items: center; margin: 
 form.inline-form select { background: var(--bg); color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 pre.detail { margin: 4px 0 0; padding: 4px 8px; border-left: 3px solid var(--bad); background: var(--head); white-space: pre-wrap;
   font-size: var(--fs-mono-sm); max-height: 12em; overflow: auto; }
+
+/* 알림별 상태 */
+.badge.off { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.badge.info { background: var(--accent-soft); color: var(--accent); }
+table.policy tr.st-problem td:first-child { border-left: 3px solid var(--bad); }
+table.policy tr.st-ok td:first-child { border-left: 3px solid var(--ok, #1baf7a); }
+table.policy select, table.policy input[type=time] { font-size: var(--fs-sm); }
+details.inline { display: inline-block; }
+details.inline > summary { cursor: pointer; list-style: none; }
+details.inline ul { margin: 4px 0 0 14px; padding: 0; }

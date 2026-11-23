@@ -125,6 +125,9 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
 #   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
 #   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
 #   metric_interval_minutes: 10   # 지표 임계값 점검 주기 (분, CloudWatch 비용은 주기에 비례)
+#   event_policies:               # 알림별 정책 (생략한 항목은 공통 값) — 화면 '알림별 상태 · 정책' 에서도 설정
+#     replication: {repeat_hours: 1, quiet_hours: ""}     # 데이터 복제: 1시간 반복 · 조용한 시간 없이 항상 보냄
+#     checks: {repeat_hours: 168, resolved: false}         # 권장사항 점검: 1주일 반복 · 해소 안 보냄
 #   metric_logs: {enabled: true, lines: 5, mask: true}   # 지표 알림에 그 시간대 오류 로그 · 슬로 쿼리 첨부 (mask: 쿼리 값 가리기)
 #   rules:                        # 지표 임계값 규칙 (생략하면 기본 규칙 — 모두 꺼짐, 화면에서 필요한 것만 켬)
 #     - {id: cpu80, name: "CPU 80% 이상", metric: cpu, op: ">=", threshold: 80, minutes: 10, severity: warn, enabled: true}

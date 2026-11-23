@@ -8,6 +8,7 @@ from flask import abort, redirect, request, url_for
 
 from ...notify import config as notify_config
 from ...notify import metrics as notify_metrics
+from ...notify import policy as notify_policy
 from ...notify.dedup import FOREVER, MUTE_CHOICES, REPEAT_CHOICES
 from .. import core
 from ..context import page
@@ -56,10 +57,15 @@ def notify_settings(errors=None, form_conf=None, flash=None):
         metric_plan = n.metric_plan(snap.get("dbs") or [])
     except Exception:  # noqa: BLE001
         metric_plan = {}
+    try:
+        status_rows = n.status(snap, s.history)
+    except Exception:  # noqa: BLE001
+        status_rows = []
     return page("notify_settings.html", n=n, conf=conf, quiet_start=qs, quiet_end=qe, errors=errors or [],
                 rules=notify_config.rules_of(conf), metrics_def=notify_metrics.METRICS, target_kinds=notify_metrics.TARGET_KINDS,
                 intervals=notify_config.METRIC_INTERVALS, windows=notify_config.METRIC_WINDOWS, log_lines=notify_config.LOG_LINES, repeat_choices=REPEAT_CHOICES,
                 mute_choices=MUTE_CHOICES, forever=FOREVER, metric_plan=metric_plan, now_ts=n.clock(),
+                status_rows=status_rows, pol_over=lambda pid: notify_policy.overrides(conf, pid),
                 flash=flash or request.args.get("ok", ""), preview=preview, editable=_editable(),
                 csrf=form_token(PURPOSE), events=notify_config.EVENT_TEXT, severities=notify_config.SEVERITY_TEXT,
                 meta=notify_config.meta(n.data_dir), basic_auth=bool(os.environ.get("DBARADAR_BASIC_AUTH")),

@@ -162,4 +162,6 @@ def build(snap: dict, settings: dict, new_changes: list[dict], events=EVENTS) ->
         out += check_alerts(snap, settings)
     if "collect_errors" in events:
         out += collect_error_alerts(snap)
+    for a in out:
+        a.setdefault("policy", f'event:{a["event"]}')   # 알림별 정책 (policy.py)
     return out

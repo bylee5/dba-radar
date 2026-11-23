@@ -109,35 +109,59 @@ class DedupStore:
     def scope_ready(self, scope: str) -> bool:
         return scope in (self.meta("scopes") or [])
 
-    def plan(self, alerts: list[dict], repeat_hours: float, resolved: bool, now: float | None = None, events=None):
+    def plan(self, alerts: list[dict], repeat_hours: float, resolved: bool, now: float | None = None, events=None,
+             policy=None, quiet=None, held: set | None = None):
         """(보낼 알림, 해소된 알림) — 아직 기록하지 않음 (보내기에 성공한 뒤 commit).
-        events: 이번 판정의 종류 (그 종류의 기록만 '사라짐' 판단). None 이면 전체."""
+        events: 이번 판정의 종류 (그 종류의 기록만 '사라짐' 판단). None 이면 전체.
+        policy(알림 또는 기록) → {repeat_hours, resolved, quiet_hours}: 알림별 정책 (없으면 인자 값).
+        quiet(조용한 시간) → bool: 지금 조용한 시간인지. 조용한 시간에 걸린 알림 · 해소는 보내지 않고 held 에 담는다
+        (commit 에 넘기면 기록을 지우지 않아 끝난 뒤 보냄)."""
         now = time.time() if now is None else now
         seen = self.data["alerts"]
+        held = held if held is not None else set()
+
+        def pol(x):
+            p = policy(x) if policy else None
+            return p or {"repeat_hours": repeat_hours, "resolved": resolved, "quiet_hours": None}
+
         send, current = [], set()
         for a in alerts:
             current.add(a["key"])
             if self.muted(a["key"], now):
                 continue
+            p = pol(a)
+            if quiet and quiet(p.get("quiet_hours")):
+                held.add(a["key"])
+                continue
             prev = seen.get(a["key"])
+            rh = float(p.get("repeat_hours") or 0)
             if prev is None:
                 send.append({**a, "why": "new"})
             elif a["state"] == "once":
                 continue
             elif prev["state"] != a["state"]:
                 send.append({**a, "why": "changed", "prev_state": prev["state"]})
-            elif repeat_hours > 0 and now - prev["last_sent"] >= repeat_hours * 3600:
+            elif rh > 0 and now - prev["last_sent"] >= rh * 3600:
                 send.append({**a, "why": "repeat", "since": prev["first"]})
         gone = []
-        if resolved:
-            for k, prev in seen.items():
-                if k not in current and prev["state"] != "once" and (events is None or prev.get("event") in events) \
-                        and not self.muted(k, now):
-                    gone.append({**prev, "key": k, "why": "resolved"})
+        for k, prev in seen.items():
+            if k in current or prev["state"] == "once" or (events is not None and prev.get("event") not in events) \
+                    or self.muted(k, now):
+                continue
+            p = pol(prev)
+            if not p.get("resolved"):
+                continue
+            if quiet and quiet(p.get("quiet_hours")):
+                held.add(k)
+                continue
+            gone.append({**prev, "key": k, "why": "resolved"})
         return send, gone
 
-    def commit(self, alerts: list[dict], sent: list[dict], gone: list[dict], now: float | None = None, events=None):
-        """보낸 알림 기록 + 현재 없는 알림 정리. alerts 는 이번에 계산한 전체 (보내지 않은 것 포함)."""
+    def commit(self, alerts: list[dict], sent: list[dict], gone: list[dict], now: float | None = None, events=None,
+               keep: set | None = None):
+        """보낸 알림 기록 + 현재 없는 알림 정리. alerts 는 이번에 계산한 전체 (보내지 않은 것 포함).
+        keep: 조용한 시간이라 보류한 키 (사라졌어도 지우지 않음 → 끝난 뒤 해소 알림)."""
+        keep = keep or set()
         now = time.time() if now is None else now
         with self._lock:
             seen = self.data["alerts"]
@@ -150,7 +174,7 @@ class DedupStore:
                 seen[a["key"]] = {"state": a["state"], "first": prev.get("first", now) if a.get("why") != "changed" else now,
                                   "last_sent": now, "count": prev.get("count", 0) + 1, "severity": a["severity"],
                                   "title": a["title"], "event": a["event"], "account": a.get("account", ""),
-                                  "path": a.get("path", "/")}
+                                  "path": a.get("path", "/"), "policy": a.get("policy")}
             for g in gone:
                 seen.pop(g["key"], None)
             # 한 번만 보내는 알림은 일정 기간 뒤 정리, 그 외 사라진 알림은 해소 알림을 안 쓰는 경우에도 정리
@@ -159,7 +183,7 @@ class DedupStore:
                 if v["state"] == "once":
                     if now - v["last_sent"] > ONCE_TTL:
                         seen.pop(k)
-                elif k not in current and (events is None or v.get("event") in events):
+                elif k not in current and k not in keep and (events is None or v.get("event") in events):
                     seen.pop(k)
             self.save()
 
@@ -169,7 +193,8 @@ class DedupStore:
         for a in alerts:
             self.data["alerts"][a["key"]] = {"state": a["state"], "first": now, "last_sent": now, "count": 0,
                                              "severity": a["severity"], "title": a["title"], "event": a["event"],
-                                             "account": a.get("account", ""), "path": a.get("path", "/")}
+                                             "account": a.get("account", ""), "path": a.get("path", "/"),
+                                             "policy": a.get("policy")}
         if scope == "main":
             self.set_meta("initialized", datetime.now(timezone.utc).isoformat(timespec="seconds"))
         scopes = set(self.meta("scopes") or [])
