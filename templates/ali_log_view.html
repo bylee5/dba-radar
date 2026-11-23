@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toolbar, kind %}
+{% block title %}{{ d.label }} 로그{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('logs') }}?{{ qs(key=None, type=None, minutes=None) }}">DB 로그</a> › {{ d.account }} › {{ d.region }}
+  › <a href="{{ url_for('db_detail', key=d.key) }}">{{ d.label }}</a></p>
+<h1>{{ kind(d.kind) }} {{ d.label }} <span class="muted small">{{ {'error': '오류 로그', 'slow': '슬로 쿼리'}[log_type] }} · 알리바바 DB 로그 API (실시간)</span></h1>
+<div class="toolbar-row">
+  <span class="seg">{% for k, t in types %}<a href="?{{ qs(type=k) }}" class="{{ 'on' if log_type == k }}">{{ t }}</a>{% endfor %}</span>
+  <span class="seg">{% for m, t in ranges %}<a href="?{{ qs(minutes=m) }}" class="{{ 'on' if minutes == m }}">{{ t }}</a>{% endfor %}</span>
+  <span class="muted small">{{ events|length }}건{% if events|length >= limit %} (최대 {{ limit }}건까지 표시){% endif %}</span>
+</div>
+{% if error %}<div class="notice bad small">조회 실패: {{ error }}</div>{% endif %}
+{{ toolbar('alilog', '내용 검색...') }}
+<div class="scroll">
+<table class="grid small sortable" id="alilog">
+  <thead><tr><th>시각</th>{% if log_type == 'slow' %}<th class="num">쿼리 시간(초)</th><th class="num">읽은 행</th><th>DB</th>{% endif %}<th>내용</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+  <tr><td class="nowrap mono" data-v="{{ e.ts }}">{{ e.time|dt }}</td>
+    {% if log_type == 'slow' %}<td class="num {{ 'bad-text' if e.secs and e.secs >= 10 else ('warn-text' if e.secs and e.secs >= 3) }}" data-v="{{ e.secs or 0 }}">{{ '%.2f'|format(e.secs or 0) }}</td>
+      <td class="num" data-v="{{ e.rows or 0 }}">{{ '{:,}'.format(e.rows|int) if e.rows else '-' }}</td><td class="small">{{ e.db or '-' }}{% if e.node %} <span class="muted">{{ e.node }}</span>{% endif %}</td>{% endif %}
+    <td class="mono" style="white-space: pre-wrap; word-break: break-all">{{ e.message }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">이 기간에 기록이 없습니다.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">RDS: DescribeErrorLogs · DescribeSlowLogRecords / PolarDB: DescribeSlowLogRecords / MongoDB: DescribeErrorRecords · DescribeSlowLogRecords.
+  슬로 쿼리는 인스턴스의 슬로 로그 설정(long_query_time 등) 기준으로 기록됩니다.</p>
+{% endblock %}

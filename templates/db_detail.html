@@ -210,7 +210,16 @@
 {% endif %}
 
 {% if ali %}
-<p class="muted small">알리바바 클라우드 DB 의 지표(CloudMonitor)와 로그(SLS · 슬로우 로그)는 아직 지원하지 않습니다.</p>
+<p class="muted small">알리바바 클라우드 DB 의 지표(CloudMonitor)는 아직 지원하지 않습니다.</p>
+<h2 id="sec-logs">{{ term('db_log') }} <span class="muted small">알리바바 DB 로그 API (실시간)</span></h2>
+{% if log_links.groups %}
+<p class="small log-quick">최근 1시간:
+  {% for g in log_links.groups %}<a href="{{ g.url }}">{{ g.type }}</a>{{ ' · ' if not loop.last }}{% endfor %}
+  {% if log_links.errors %}{% set e = log_links.errors[0] %}
+  &nbsp;|&nbsp; <a href="{{ e.url }}" id="detail-err-link" title="24시간 내 오류 로그" data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류 (24시간)</a><span id="detail-err-count" class="small"></span>{% endif %}
+</p>
+{% if log_links.errors %}<div id="detail-err-recent" class="small"></div>{% endif %}
+{% else %}<p class="muted small">이 유형(ECS 설치형)은 DB 로그 API 가 없습니다.</p>{% endif %}
 {% elif d.kind != 'VM' %}
 <h2>메트릭</h2>
 <div class="range-bar">
@@ -222,16 +231,16 @@
 <div id="mnotes"></div>
 <div class="chart-grid" id="mgrid"><div class="loading">불러오는 중...</div></div>
 
-<h2 id="sec-logs">{{ term('db_log') }} <span class="muted small">CloudWatch Logs</span></h2>
+<h2 id="sec-logs">{{ term('db_log') }} <span class="muted small">{{ '알리바바 DB 로그 API (실시간)' if d.cloud == 'ali' else 'CloudWatch Logs' }}</span></h2>
 <p class="small">로그 내보내기 설정: {{ d.log_exports|join(', ') if d.log_exports else '없음' }}
   {% if d.cluster_id and log_links.groups %} · <span class="muted">클러스터 로그 그룹에서 이 인스턴스({{ d.id }})의 로그만 엽니다</span>{% endif %}</p>
 {% if log_links.groups %}
 <p class="small log-quick">최근 1시간:
-  {% for g in log_links.groups %}<a href="{{ url_for('log_view', acct=d.account, rgn=d.region, group=g.group, stream=g.stream, minutes=60) }}"
-     title="{{ g.group }}{{ ' / ' ~ g.stream if g.stream }}" class="{{ 'muted' if not g.kind }}">{{ g.type }}</a>{{ ' · ' if not loop.last }}{% endfor %}
+  {% for g in log_links.groups %}<a href="{{ g.url or url_for('log_view', acct=d.account, rgn=d.region, group=g.group, stream=g.stream, minutes=60) }}"
+     title="{{ g.group or '알리바바 DB 로그 API' }}{{ ' / ' ~ g.stream if g.stream }}" class="{{ 'muted' if not g.kind }}">{{ g.type }}</a>{{ ' · ' if not loop.last }}{% endfor %}
   {% if log_links.errors %}{% set e = log_links.errors[0] %}
-  &nbsp;|&nbsp; <a href="{{ url_for('log_view', acct=d.account, rgn=d.region, group=e.group, stream=e.stream, minutes=1440, q=e.pattern) }}"
-     id="detail-err-link" title="24시간 내 오류 로그 ({{ e.pattern }})" data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류 (24시간)</a><span id="detail-err-count" class="small"></span>
+  &nbsp;|&nbsp; <a href="{{ e.url or url_for('log_view', acct=d.account, rgn=d.region, group=e.group, stream=e.stream, minutes=1440, q=e.pattern) }}"
+     id="detail-err-link" title="24시간 내 오류 로그 {{ '(' ~ e.pattern ~ ')' if e.pattern }}" data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류 (24시간)</a><span id="detail-err-count" class="small"></span>
   {% else %}&nbsp;|&nbsp; <span class="muted" title="오류 로그(error · alert · postgresql)를 내보내지 않음">오류 로그 없음</span>{% endif %}
 </p>
 {% if log_links.errors %}<div id="detail-err-recent" class="small"></div>{% endif %}
@@ -250,27 +259,7 @@
     <td class="num">{{ g.stored_bytes|bytes }}</td><td>{{ g.log_class }}</td><td>{{ g.kms|yn }}</td><td>{{ g.created|dt }}</td></tr>
   {% endfor %}
 </table>
-<script>
-// '오류 (24시간)': 건수와 최근 오류 줄 (인벤토리와 같은 API — 수집 후 미리 조회된 값)
-(function () {
-  const a = document.getElementById('detail-err-link');
-  if (!a) return;
-  const badge = document.getElementById('detail-err-count'), box = document.getElementById('detail-err-recent');
-  fetch(a.dataset.errUrl).then(r => r.json().then(d => [r, d])).then(([r, d]) => {
-    if (!r.ok || d.error) { badge.textContent = ' 조회 실패'; badge.title = d.error || r.status; return; }
-    if (!d.count) { badge.className = 'small muted'; badge.textContent = ' 없음'; return; }
-    a.classList.add('bad-text'); a.style.fontWeight = 'bold';
-    badge.className = 'small bad-text'; badge.textContent = ' ' + d.count + (d.more ? '+' : '') + '건';
-    const ul = document.createElement('ul'); ul.className = 'err-recent';
-    (d.recent || []).forEach(x => {
-      const li = document.createElement('li');
-      const t = document.createElement('span'); t.className = 'muted'; t.textContent = new Date(x.ts).toLocaleString() + '  ';
-      li.appendChild(t); li.appendChild(document.createTextNode(x.msg)); ul.appendChild(li);
-    });
-    box.appendChild(ul);
-  }).catch(e => { badge.textContent = ' 조회 실패'; badge.title = String(e); });
-})();
-</script>
+
 {% else %}<p class="warn-text">연결된 로그 그룹이 없습니다.</p>{% endif %}
 {% endif %}
 
@@ -450,6 +439,27 @@
   }));
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(draw, 200); });
   load(6);
+})();
+</script>
+<script>
+// '오류 (24시간)': 건수와 최근 오류 줄 (인벤토리와 같은 API — 수집 후 미리 조회된 값)
+(function () {
+  const a = document.getElementById('detail-err-link');
+  if (!a) return;
+  const badge = document.getElementById('detail-err-count'), box = document.getElementById('detail-err-recent');
+  fetch(a.dataset.errUrl).then(r => r.json().then(d => [r, d])).then(([r, d]) => {
+    if (!r.ok || d.error) { badge.textContent = ' 조회 실패'; badge.title = d.error || r.status; return; }
+    if (!d.count) { badge.className = 'small muted'; badge.textContent = ' 없음'; return; }
+    a.classList.add('bad-text'); a.style.fontWeight = 'bold';
+    badge.className = 'small bad-text'; badge.textContent = ' ' + d.count + (d.more ? '+' : '') + '건';
+    const ul = document.createElement('ul'); ul.className = 'err-recent';
+    (d.recent || []).forEach(x => {
+      const li = document.createElement('li');
+      const t = document.createElement('span'); t.className = 'muted'; t.textContent = new Date(x.ts).toLocaleString() + '  ';
+      li.appendChild(t); li.appendChild(document.createTextNode(x.msg)); ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }).catch(e => { badge.textContent = ' 조회 실패'; badge.title = String(e); });
 })();
 </script>
 {% endblock %}

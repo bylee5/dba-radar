@@ -119,10 +119,13 @@ class InventoryPageTest(unittest.TestCase):
         body = self.client.get("/db?key=" + ali["key"]).get_data(as_text=True)
         self.assertNotIn('id="detail-err-link"', body)
 
-    def test_non_aws_unchanged(self):
+    def test_alibaba_links_and_vm_unchanged(self):
         body = self.client.get("/inventory?cloud=ali").get_data(as_text=True)
+        self.assertIn('class="db-err-link"', body)                          # 알리바바 RDS: DB 로그 API
+        self.assertIn("/logs/ali?", body.replace("&amp;", "&"))
+        self.assertIn(">해당 없음<", body)                                   # ECS 설치형은 로그 없음
+        body = self.client.get("/inventory?cloud=vm").get_data(as_text=True)
         self.assertNotIn('class="db-err-link"', body)
-        self.assertIn(">해당 없음<", body)
 
 
 if __name__ == "__main__":

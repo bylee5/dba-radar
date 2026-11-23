@@ -101,7 +101,7 @@
     <td class="small nowrap">{% if d.os %}<span class="one os" title="{{ d.os }}">{{ d.os|replace(' (64-bit)', '')|replace('Microsoft ', '') }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>{% endif %}
     {% set c_port %}{% if cl and cl.port and cl.port == d.port %}{{ same(d.port) }}{% else %}{{ d.port or '-' }}{% for x in d.extra_engines or [] %}<br><span class="extra-eng" title="{{ x.engine }}">+ {{ x.port }}</span>{% endfor %}{% endif %}{% endset %}
     {% set c_sg %}{% if cl and cl.security_groups and cl.security_groups|sort == d.security_groups|sort %}{{ same(d.security_groups|join(', ')) }}{% elif cloud_of(d) == 'ali' and not d.security_groups and d.whitelist %}<span class="small muted">화이트리스트</span> {{ oneline(d.whitelist) }}{% elif cloud_of(d) == 'vm' %}<span class="muted na" title="사내 방화벽 규칙은 수집하지 않음">해당 없음</span>{% else %}{{ sglist(d.security_groups) }}{% endif %}{% endset %}
-    {% set c_dom %}{% if d.domains %}{{ oneline(d.domains|map(attribute='name')|list) }}{% elif member %}<span class="muted">-</span>{% elif cloud_of(d) != 'aws' %}<span class="muted na" title="{{ '알리바바 PrivateZone 은 수집하지 않음' if cloud_of(d) == 'ali' else '사내 DNS 는 수집하지 않음' }}">해당 없음</span>{% else %}<span class="warn-text">없음</span>{% endif %}{% endset %}
+    {% set c_dom %}{% if d.domains %}{{ oneline(d.domains|map(attribute='name')|list) }}{% elif member %}<span class="muted">-</span>{% elif cloud_of(d) == 'vm' %}<span class="muted na" title="{{ '알리바바 PrivateZone 은 수집하지 않음' if cloud_of(d) == 'ali' else '사내 DNS 는 수집하지 않음' }}">해당 없음</span>{% else %}<span class="warn-text">없음</span>{% endif %}{% endset %}
     {% if B %}
     <td class="small nowrap">{% if member and d.kind != 'RDS' %}<span class="muted">(클러스터)</span>{% else %}{{ d.storage or '-' }}{% if d.max_storage %} <span class="muted" title="스토리지 자동 조정 최대 {{ d.max_storage }} GiB">⇡{{ d.max_storage }}</span>{% endif %}{% endif %}</td>
     <td>{{ c_port }}</td>
@@ -110,11 +110,11 @@
     {% set ll = log_links.get(d.key) %}
     <td class="small nowrap log-cell">
       {%- if ll and ll.groups %}
-        {%- for g in ll.groups[:4] %}<a href="{{ url_for('log_view', acct=d.account, rgn=d.region, group=g.group, stream=g.stream, minutes=60) }}"
-           title="{{ g.group }}{{ ' / ' ~ g.stream if g.stream }} — 최근 1시간" class="{{ 'muted' if not g.kind }}">{{ g.type }}</a>{{ ' · ' if not loop.last }}{% endfor %}
+        {%- for g in ll.groups[:4] %}<a href="{{ g.url or url_for('log_view', acct=d.account, rgn=d.region, group=g.group, stream=g.stream, minutes=60) }}"
+           title="{{ g.group or '알리바바 DB 로그 API' }}{{ ' / ' ~ g.stream if g.stream }} — 최근 1시간" class="{{ 'muted' if not g.kind }}">{{ g.type }}</a>{{ ' · ' if not loop.last }}{% endfor %}
         {%- if ll.groups|length > 4 %} <span class="more" title="{{ ll.groups[4:]|map(attribute='group')|join('\n') }}">+{{ ll.groups|length - 4 }}</span>{% endif %}
-        {%- if ll.errors %}{% set e = ll.errors[0] %} · <a href="{{ url_for('log_view', acct=d.account, rgn=d.region, group=e.group, stream=e.stream, minutes=1440, q=e.pattern) }}"
-           class="db-err-link" title="24시간 내 오류 로그 ({{ e.pattern }})" data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류</a><span class="db-err-count"></span>{% endif %}
+        {%- if ll.errors %}{% set e = ll.errors[0] %} · <a href="{{ e.url or url_for('log_view', acct=d.account, rgn=d.region, group=e.group, stream=e.stream, minutes=1440, q=e.pattern) }}"
+           class="db-err-link" title="24시간 내 오류 로그 {{ '(' ~ e.pattern ~ ')' if e.pattern }}" data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류</a><span class="db-err-count"></span>{% endif %}
       {%- elif d.log_exports %}{{ oneline(d.log_exports) }}
       {%- elif member %}<span class="muted" title="클러스터 단위로 내보냄">〃</span>
       {%- elif cloud_of(d) != 'aws' %}<span class="muted na" title="{{ '알리바바 SLS 로그는 수집하지 않음' if cloud_of(d) == 'ali' else '사내 서버 로그는 수집하지 않음' }}">해당 없음</span>

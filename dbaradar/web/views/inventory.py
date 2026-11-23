@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 from flask import abort, request
 
+from ... import alicloud
 from ...aws import metrics as mx
 from ...checks import run_checks
 from ...notify import logs_attach
@@ -101,11 +103,24 @@ def inventory():
                             and clusters[f'{d["account"]}|{d["region"]}|{d["cluster_id"]}']["key"] in pos else pos[d["key"]],
                             d["role"] != "cluster", d.get("member_role") != "writer", d["id"]))
     full = svc().snapshot()  # 클러스터 로그 그룹은 필터와 관계없이 찾아야 함
-    log_links = {d["key"]: logs_attach.log_links(d, full) for d in dbs if cloud_of(d) == "aws"}
+    log_links = {d["key"]: db_log_links(d, full) for d in dbs if cloud_of(d) in ("aws", "ali")}
     return page("inventory.html", snap=snap, dbs=dbs, kinds=kinds, kind=kind, engine=engine, families=families, fam_total=sum(1 for d in base if d["role"] == "cluster" or not d.get("cluster_id")),
                 log_links=log_links,
                 new_keys=svc().history.recent_new_keys(7), clusters=clusters, db_checks=db_checks,
                 issue_counts=issue_counts, issue=issue)
+
+
+def db_log_links(d: dict, snap: dict) -> dict:
+    """DB 의 로그 링크 — AWS: CloudWatch 로그 그룹 (logs_attach), 알리바바: DB 로그 API 전용 화면."""
+    if cloud_of(d) == "ali":
+        ks = alicloud.dblogs.kinds(d)
+        # 백그라운드(요청 밖)에서도 쓰므로 url_for 대신 직접 만든다
+        link = lambda k, m: "/logs/ali?" + urlencode({"key": d["key"], "type": k, "minutes": m})  # noqa: E731
+        groups = [{"type": t, "kind": k, "group": "", "stream": None, "url": link(k, 60)}
+                  for k, t in (("error", "오류 로그"), ("slow", "슬로 쿼리")) if k in ks]
+        errors = [{"group": "", "stream": None, "pattern": "", "url": link("error", 1440)}] if "error" in ks else []
+        return {"groups": groups, "errors": errors}
+    return logs_attach.log_links(d, snap)
 
 
 DB_ERR_CACHE = TTLCache(900)
@@ -118,7 +133,10 @@ def _db_err_loader(d: dict, errs: list[dict]):
     def load():
         total, more, events = 0, False, []
         for e in errs:
-            ev = svc().log_events(d["account"], d["region"], e["group"], e["stream"], 1440, e["pattern"], DB_ERR_LIMIT)
+            if cloud_of(d) == "ali":
+                ev = svc().ali_log_events(d, "error", 1440, DB_ERR_LIMIT)
+            else:
+                ev = svc().log_events(d["account"], d["region"], e["group"], e["stream"], 1440, e["pattern"], DB_ERR_LIMIT)
             total += len(ev)
             more |= len(ev) >= DB_ERR_LIMIT
             events += ev
@@ -135,9 +153,9 @@ def warm_db_log_errors():
     snap = svc().snapshot()
     jobs = []
     for d in snap["dbs"]:
-        if cloud_of(d) != "aws":
+        if cloud_of(d) not in ("aws", "ali"):
             continue
-        errs = logs_attach.log_links(d, snap)["errors"]
+        errs = db_log_links(d, snap)["errors"]
         if errs:
             jobs.append((d, errs))
 
@@ -160,7 +178,7 @@ def api_db_log_errors():
     d = snap["db_by_key"].get(key)
     if not d:
         abort(404)
-    errs = logs_attach.log_links(d, snap)["errors"]
+    errs = db_log_links(d, snap)["errors"]
     if not errs:
         return {"count": 0, "more": False, "missing": True}
     try:
@@ -201,7 +219,7 @@ def db_detail():
             net += [r for r in e["rows"] if r["key"] == d["key"]]
     my_keys = {d["key"]} | ({cluster["key"]} if cluster else set())
     checks = [c for c in run_checks(snap, svc().settings) if c["db_key"] in my_keys]
-    ll = logs_attach.log_links(d, snap) if cloud_of(d) == "aws" else {"groups": [], "errors": []}
+    ll = db_log_links(d, snap) if cloud_of(d) in ("aws", "ali") else {"groups": [], "errors": []}
     stream_of = {g["group"]: g["stream"] for g in ll["groups"]}
     kind_of = {g["group"]: g["kind"] for g in ll["groups"]}
     return page("db_detail.html", snap=snap, d=d, related=related, cluster=cluster, log_groups=log_groups, domains=domains, rec_types=REC_TYPES,

@@ -32,15 +32,23 @@ from pathlib import Path
 CLOUD = "ali"
 KINDS = {"AliRDS": "ApsaraDB RDS", "PolarDB": "PolarDB", "AliMongo": "ApsaraDB MongoDB",
          "ECS": "ECS 설치형 DB"}
-DATASETS = ("ali_rds", "ali_polardb", "ali_mongo", "ali_ecs", "ali_dts")
 DB_DATASETS = ("ali_rds", "ali_polardb", "ali_mongo", "ali_ecs")
+# DB 외 데이터셋 → 스냅샷의 어느 목록에 합칠지 (AWS 데이터셋과 같은 행 형식)
+EXTRA_DATASETS = {"ali_maint": "maint", "ali_events": "events", "ali_dns": "route53", "ali_lb": "elb",
+                  "ali_oss": "s3", "ali_fc": "lambda"}
+DATASETS = DB_DATASETS + ("ali_dts",) + tuple(EXTRA_DATASETS)
+GLOBAL_DATASETS = ("ali_dns", "ali_oss")   # 계정당 한 번 (리전 자리는 'global')
 
 # 제품별 (엔드포인트 접두사, API 버전)
 PRODUCTS = {
     "ecs": ("ecs", "2014-05-26"), "rds": ("rds", "2014-08-15"), "polardb": ("polardb", "2017-08-01"),
     "mongo": ("mongodb", "2015-12-01"), "dts": ("dts", "2020-01-01"),
     "vpc": ("vpc", "2016-04-28"), "sts": ("sts", "2015-04-01"),
+    "pvtz": ("pvtz", "2018-01-01"),            # PrivateZone (내부 도메인, 글로벌)
+    "slb": ("slb", "2014-05-15"),              # CLB (예전 SLB)
+    "alb": ("alb", "2020-06-16"), "nlb": ("nlb", "2022-04-30"),
 }
+FC_VERSION = "2023-03-30"                      # Function Compute 3.0 (ROA · ACS3 서명)
 DENIED_CODES = ("Forbidden", "NoPermission", "InvalidAccessKeyId", "SignatureDoesNotMatch", "NotAuthorized",
                 "InvalidSecurityToken", "Unauthorized", "AccessDenied")
 # 이 리전에서 제품을 지원하지 않을 때 나오는 오류 → 오류가 아니라 '리소스 없음'으로 처리
@@ -290,6 +298,64 @@ class AliAccount:
                 return out
             page += 1
 
+    def token_pages(self, product: str, region: str, action: str, list_key: str, params: dict | None = None,
+                    page_size: int = 100) -> list[dict]:
+        """NextToken/MaxResults 방식 목록 전체 (ALB · NLB)."""
+        out: list[dict] = []
+        token = None
+        for _ in range(200):
+            q = {**(params or {}), "MaxResults": page_size}
+            if token:
+                q["NextToken"] = token
+            r = self.call(product, region, action, q)
+            out += dig(r, list_key) or []
+            token = r.get("NextToken")
+            if not token:
+                break
+        return out
+
+    def caller_account_id(self) -> str:
+        if not self.account_id:
+            self.account_id = str((self.call("sts", None, "GetCallerIdentity", {}) or {}).get("AccountId") or "")
+        return self.account_id
+
+    def oss(self, method: str, host: str, resource: str, query: str = "") -> bytes:
+        """OSS REST 요청 (서명 v1). resource 예: '/' · '/<버킷>/?bucketInfo'. 반환: 응답 본문(XML)."""
+        c = self.creds()
+        date = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        headers = {"Date": date}
+        if c.get("token"):
+            headers["x-oss-security-token"] = c["token"]
+        headers["Authorization"] = oss_auth(c["ak"], c["sk"], method, date, resource,
+                                            {k: v for k, v in headers.items() if k.startswith("x-oss-")})
+        url = f"https://{host}/{query}"
+        req = urllib.request.Request(url, method=method, headers={**headers, "User-Agent": "dbaradar/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            code, msg = _xml_error(e.read())
+            raise AliError(code or f"HTTP{e.code}", msg or e.reason, e.code) from None
+
+    def roa(self, method: str, host: str, path: str, action: str, version: str, query: dict | None = None) -> dict:
+        """ROA 형식 API (Function Compute 3.0 등) — ACS3-HMAC-SHA256 서명."""
+        c = self.creds()
+        headers = acs3_headers(c, method, host, path, query or {}, action, version)
+        qs = "&".join(f"{_pct(k)}={_pct(v)}" for k, v in sorted((query or {}).items()))
+        req = urllib.request.Request(f"https://{host}{path}" + (f"?{qs}" if qs else ""), method=method,
+                                     headers={**headers, "User-Agent": "dbaradar/1.0", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read().decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                body = {}
+            raise AliError(body.get("Code") or body.get("code") or f"HTTP{e.code}",
+                           body.get("Message") or body.get("message") or e.reason, e.code) from None
+
     def regions(self) -> list[str]:
         if self.fixed_regions:
             return self.fixed_regions
@@ -318,6 +384,42 @@ def _rpc(c: dict, host: str, version: str, action: str, params: dict, timeout: f
         except Exception:  # noqa: BLE001
             body = {}
         raise AliError(body.get("Code") or f"HTTP{e.code}", body.get("Message") or e.reason, e.code) from None
+
+
+def oss_auth(ak: str, sk: str, method: str, date: str, resource: str, oss_headers: dict,
+             content_md5: str = "", content_type: str = "") -> str:
+    """OSS 서명 v1: VERB \n Content-MD5 \n Content-Type \n Date \n CanonicalizedOSSHeaders CanonicalizedResource."""
+    canon_h = "".join(f"{k.lower()}:{str(v).strip()}\n" for k, v in sorted(oss_headers.items(), key=lambda x: x[0].lower()))
+    sts = f"{method}\n{content_md5}\n{content_type}\n{date}\n{canon_h}{resource}"
+    sig = base64.b64encode(hmac.new(sk.encode(), sts.encode(), hashlib.sha1).digest()).decode()
+    return f"OSS {ak}:{sig}"
+
+
+def acs3_headers(c: dict, method: str, host: str, path: str, query: dict, action: str, version: str,
+                 body: bytes = b"", now: datetime | None = None, nonce: str | None = None) -> dict:
+    """ACS3-HMAC-SHA256 서명 헤더 (ROA · RPC 공통 v3 서명)."""
+    payload_hash = hashlib.sha256(body).hexdigest()
+    h = {"host": host, "x-acs-action": action, "x-acs-version": version,
+         "x-acs-date": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "x-acs-signature-nonce": nonce or uuid.uuid4().hex, "x-acs-content-sha256": payload_hash}
+    if c.get("token"):
+        h["x-acs-security-token"] = c["token"]
+    signed = sorted(h)
+    canon_q = "&".join(f"{_pct(k)}={_pct(v)}" for k, v in sorted(query.items()))
+    canon = "\n".join([method, path, canon_q, "".join(f"{k}:{h[k]}\n" for k in signed), ";".join(signed), payload_hash])
+    sts = "ACS3-HMAC-SHA256\n" + hashlib.sha256(canon.encode()).hexdigest()
+    sig = hmac.new(c["sk"].encode(), sts.encode(), hashlib.sha256).hexdigest()
+    h["Authorization"] = f"ACS3-HMAC-SHA256 Credential={c['ak']},SignedHeaders={';'.join(signed)},Signature={sig}"
+    return h
+
+
+def _xml_error(raw: bytes) -> tuple[str, str]:
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(raw)
+        return (root.findtext("Code") or ""), (root.findtext("Message") or "")
+    except Exception:  # noqa: BLE001
+        return "", ""
 
 
 def _http_get(url: str, timeout: float) -> str:

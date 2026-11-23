@@ -116,9 +116,12 @@ class DemoAppTest(unittest.TestCase):
     def test_not_applicable_for_alibaba_and_vm(self):
         _, body = self.get("/inventory?cloud=ali")
         self.assertIn(">해당 없음<", body)
-        for url in ("/domains", "/logs"):
-            _, body = self.get(url)
-            self.assertNotIn("k-ali", body, url)
+        _, body = self.get("/domains")
+        self.assertIn("k-ali", body)                                        # PrivateZone 으로 알리바바 DB 도 내부 도메인 대상
+        _, body = self.get("/logs")
+        self.assertIn('id="ali-logs"', body)                                # 알리바바 DB 로그 (API)
+        nolog = body.split('id="nolog"')[1] if 'id="nolog"' in body else ""
+        self.assertNotIn("k-ali", nolog)                                    # '로그 미수집' 목록에는 알리바바 없음
 
     def test_no_redis_anywhere(self):
         _, body = self.get("/inventory")

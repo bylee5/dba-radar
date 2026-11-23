@@ -243,7 +243,10 @@ class Service:
                 else:
                     msg = f"{type(e).__name__}: {e}"
                 return {"rows": [], "errors": [{"account": acct.name, "region": region, "dataset": ds, "error": msg}]}
-        return self.cache.get((ds, acct.name, region), load, self._ali_max_age(acct.name, region, refresh))
+        age = self._ali_max_age(acct.name, region, refresh)
+        if ds == "ali_oss" and age:  # OSS 도 S3 처럼 버킷마다 설정 API 를 여러 번 → 같은 최소 주기
+            age = max(age, self.slow.get("s3", 0))
+        return self.cache.get((ds, acct.name, region), load, age)
 
     def _ali_submit(self, accounts=None, regions=None, refresh: float | None = None):
         """알리바바 계정·리전·데이터셋을 별도 스레드 풀에 제출 (AWS 조회와 동시에 진행)."""
@@ -259,23 +262,24 @@ class Service:
             except Exception as e:  # noqa: BLE001
                 errors.append({"account": a.name, "region": "-", "dataset": "regions", "error": f"{type(e).__name__}: {e}"})
                 continue
-            for r in regs:
-                if regions and r not in regions:
-                    continue
-                for ds in alicloud.DATASETS:
-                    scopes.append((ds, a.name, r))
-                    v = self.cache.peek((ds, a.name, r)) if refresh is None else None
-                    if v is not None:
-                        f = Future()
-                        f.set_result(v)
-                    else:
-                        f = self.ali_pool.submit(self._ali_run, ds, a, r, refresh)
-                    futures.append((ds, f))
+            plan = [(ds, r) for r in regs if not regions or r in regions
+                    for ds in alicloud.DATASETS if ds not in alicloud.GLOBAL_DATASETS]
+            plan += [(ds, "global") for ds in alicloud.GLOBAL_DATASETS]
+            for ds, r in plan:
+                scopes.append((ds, a.name, r))
+                v = self.cache.peek((ds, a.name, r)) if refresh is None else None
+                if v is not None:
+                    f = Future()
+                    f.set_result(v)
+                else:
+                    f = self.ali_pool.submit(self._ali_run, ds, a, r, refresh)
+                futures.append((ds, f))
         return futures, errors, scopes
 
     @staticmethod
     def _ali_collect(futures, errors):
         dbs, sgs, dts = [], [], []
+        extra: dict[str, list] = {k: [] for k in set(alicloud.EXTRA_DATASETS.values())}
         for ds, f in futures:
             res = f.result()
             errors.extend(res["errors"])
@@ -285,6 +289,8 @@ class Service:
                     sgs.append(x)
                 elif ds == "ali_dts":
                     dts.append(x)
+                elif ds in alicloud.EXTRA_DATASETS:
+                    extra[alicloud.EXTRA_DATASETS[ds]].append(x)
                 else:
                     dbs.append(x)
         # 목록은 받았지만 일부 세부 조회 권한이 없는 경우 (해당 항목만 빈 값) — 계정별로 한 줄 안내
@@ -294,7 +300,7 @@ class Service:
                 errors.append({"account": acct, "region": "-", "dataset": "ali_partial",
                                "error": "PartialDenied: 일부 세부 조회 권한 없음 (해당 항목은 빈 값) — " + ", ".join(apis)})
         uniq = {(e["account"], e["region"], e["dataset"], e["error"]): e for e in errors}
-        return dbs, sgs, dts, list(uniq.values())
+        return dbs, sgs, dts, list(uniq.values()), extra
 
     def all_regions(self) -> list[str]:
         regs: set[str] = {vmware.REGION} if self.vcenters else set()
@@ -378,10 +384,12 @@ class Service:
         ali_futures, ali_errs, ali_scopes = self._ali_submit(accounts, regions, refresh) if self.ali_accounts else ([], [], [])
         data, errors = self.load(DATASETS, accounts, regions, refresh)
         vm_rows, vm_errs, vm_scopes = vm_future.result() if vm_future else ([], [], [])
-        ali_dbs, ali_sgs, ali_dts, ali_errs = self._ali_collect(ali_futures, ali_errs)
+        ali_dbs, ali_sgs, ali_dts, ali_errs, ali_extra = self._ali_collect(ali_futures, ali_errs)
         vm_scopes = vm_scopes + ali_scopes
         errors = errors + vm_errs + ali_errs
         data["sg"] = data["sg"] + ali_sgs
+        for k, rows in ali_extra.items():  # 알리바바 유지관리 · 이벤트 · PrivateZone · LB · OSS · FC 를 같은 목록에
+            data[k] = data[k] + rows
         dbs = [d for d in data["rds"] + data["ec2"] + vm_rows + ali_dbs if not is_excluded_engine(d.get("engine"))]
         dbs.sort(key=lambda d: (d["account"], d["region"], d["kind"], d.get("cluster_id") or d["id"], d["role"] != "cluster", d["id"]))
         db_by_key = {d["key"]: d for d in dbs}
@@ -400,7 +408,7 @@ class Service:
 
         # 1-1) ELB 대상 → DB (인스턴스 ID / IP). DB 하나만 가리키는 LB 는 DNS 를 엔드포인트 인덱스에 추가
         elbs = data["elb"]
-        by_iid = {(d["account"], d["region"], d["id"]): d["key"] for d in dbs if d["kind"] == "EC2"}
+        by_iid = {(d["account"], d["region"], d["id"]): d["key"] for d in dbs if d["kind"] in ("EC2", "ECS")}
         by_ip = {(d["account"], d["region"], d["private_ip"]): d["key"] for d in dbs if d.get("private_ip")}
         ip_targets = {(x["account"], x["region"], t["id"]) for x in elbs if x["target_type"] == "ip" for t in x["targets"]}
         if ip_targets - set(by_ip):
@@ -508,11 +516,15 @@ class Service:
         # 5) 유지관리 / 권장사항 → DB (ARN, EC2 인스턴스 ID 로 매칭)
         by_arn = {d["arn"]: d["key"] for d in dbs if d.get("arn")}
         by_ec2 = {(d["account"], d["region"], d["id"]): d["key"] for d in dbs if d["kind"] == "EC2"}
+        by_ref = {(d["account"], d["region"], d["kind"], d["id"]): d["key"] for d in dbs if d.get("cloud") == "ali"}
         for d in dbs:
             d["maint"], d["recs"] = [], []
         maint = []
         for m in data["maint"]:
-            k = by_arn.get(m["arn"]) if m["source"] == "RDS" else by_ec2.get((m["account"], m["region"], m["arn"]))
+            if m.get("db_ref"):  # 알리바바: (계정, 리전, 유형, ID)
+                k = by_ref.get(tuple(m["db_ref"]))
+            else:
+                k = by_arn.get(m["arn"]) if m["source"] == "RDS" else by_ec2.get((m["account"], m["region"], m["arn"]))
             if m["source"] == "EC2" and not k:
                 continue  # DB 가 아닌 EC2 의 이벤트는 제외
             m["db_key"] = k
@@ -611,7 +623,13 @@ class Service:
                 denied.append(e)
                 continue
             e["kind"], e["db_key"], e["db_label"] = e["service"], None, ""
-            if e["service"] == "RDS":
+            if e.get("db_ref"):  # 알리바바 RDS 이벤트
+                k = by_ref.get(tuple(e["db_ref"]))
+                if k:
+                    d = db_by_key[k]
+                    e["db_key"], e["db_label"], e["kind"] = k, d["label"], d["kind"]
+                    d["events"].append(e)
+            elif e["service"] == "RDS":
                 sid = e["source_id"]
                 role = {"db-instance": "instance", "db-cluster": "cluster"}.get(e["source_type"])
                 if e["source_type"] in ("db-snapshot", "db-cluster-snapshot") and sid.startswith("rds:"):
@@ -757,6 +775,16 @@ class Service:
             threading.Thread(target=self._collect, args=(0,), daemon=True).start()
 
     # ------------------------------------------------------------------ on-demand (캐시 X)
+    def ali_acct(self, name: str):
+        return next((a for a in self.ali_accounts if a.name == name), None)
+
+    def ali_log_events(self, d: dict, log_type: str, minutes: int = 1440, limit: int = 200):
+        """알리바바 DB 로그 (오류 · 슬로 쿼리) — 화면 요청 시 실시간."""
+        acct = self.ali_acct(d["account"])
+        if acct is None:
+            raise KeyError(f"unknown account: {d['account']}")
+        return alicloud.dblogs.fetch(acct, d, log_type, minutes, limit)
+
     def _acct(self, name: str):
         if name not in self.by_name:
             raise KeyError(f"unknown account: {name}")
@@ -793,11 +821,11 @@ def summarize(snap: dict) -> list[dict]:
         else:
             x[d["kind"]] = x.get(d["kind"], 0) + 1
         # 도메인/로그는 클러스터 단위 또는 단독 인스턴스 단위로 판단
-        if (d["role"] == "cluster" or not d.get("cluster_id")) and terms.cloud_of(d) == "aws":
-            if not d["domains"]:
+        if (d["role"] == "cluster" or not d.get("cluster_id")) and terms.cloud_of(d) in ("aws", "ali"):
+            if not d["domains"]:          # Route 53 · PrivateZone
                 x["no_domain"] += 1
-            if not d["log_exports"] and not d["log_groups"]:
-                x["no_logs"] += 1
+            if terms.cloud_of(d) == "aws" and not d["log_exports"] and not d["log_groups"]:
+                x["no_logs"] += 1         # 알리바바는 DB 로그 API 로 항상 조회 가능 (내보내기 설정 없음)
     for g in snap["logs"]:
         x = row(g["account"], g["region"])
         x["log_groups"] += 1

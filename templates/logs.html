@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import kind, db_link, log_link, retention, toolbar, issues, explain, fetched %}
-{% block title %}CloudWatch 로그{% endblock %}
+{% block title %}DB 로그{% endblock %}
 {% block filterextra %}
 <span class="sep"></span>
 <span class="seg">
@@ -13,7 +13,7 @@
 </span>
 {% endblock %}
 {% block content %}
-<h1>CloudWatch 로그 <span class="muted small">{% if view != 'group' %}DB {{ db_rows|length }}개 · {% endif %}로그 그룹 {{ groups|length }}건 · {{ groups|sum(attribute='stored_bytes')|bytes }}</span> {{ fetched(snap, ['logs', 'rds']) }}</h1>
+<h1>{{ term('db_log') }} <span class="muted small">CloudWatch Logs · {% if view != 'group' %}DB {{ db_rows|length }}개 · {% endif %}로그 그룹 {{ groups|length }}건 · {{ groups|sum(attribute='stored_bytes')|bytes }}</span> {{ fetched(snap, ['logs', 'rds']) }}</h1>
 {{ issues([
   {'lv': 'warn', 'label': '로그가 수집되지 않는 DB', 'n': no_logs|length, 'href': '#nolog'},
   {'lv': 'info', 'label': '보관 기간 무기한 로그 그룹', 'n': groups|rejectattr('retention_days')|list|length, 'href': '?' ~ qs(view='group')},
@@ -68,6 +68,38 @@
   </tbody>
 </table>
 </div>
+{% endif %}
+
+{% if ali_dbs %}
+<h2 id="ali-logs">알리바바 DB 로그 <span class="muted small">{{ ali_dbs|length }} · DB 제품 API 로 실시간 조회 (SLS 없음)</span></h2>
+<div class="scroll">
+<table class="grid small">
+  <thead><tr><th>계정</th><th>리전</th><th>유형</th><th>DB</th><th>엔진</th><th>로그 보기</th></tr></thead>
+  {% for d in ali_dbs %}{% set ks = d.kind %}
+  <tr><td>{{ d.account }}</td><td>{{ d.region }}</td><td>{{ kind(d.kind) }}</td><td>{{ db_link(d) }}</td><td>{{ d.engine }} {{ d.engine_version }}</td>
+    <td class="nowrap">{% if d.kind in ('AliRDS', 'AliMongo') %}<a href="{{ url_for('ali_log_view', key=d.key, type='error', minutes=1440) }}" class="db-err-link"
+         data-err-url="{{ url_for('api_db_log_errors', key=d.key) }}">오류 로그 (24시간)</a><span class="db-err-count"></span> · {% endif %}
+      <a href="{{ url_for('ali_log_view', key=d.key, type='slow', minutes=1440) }}">슬로 쿼리 (24시간)</a></td></tr>
+  {% endfor %}
+</table>
+</div>
+<script>
+(function () {
+  const links = Array.from(document.querySelectorAll('a.db-err-link[data-err-url]'));
+  let i = 0;
+  async function worker() {
+    while (i < links.length) {
+      const a = links[i++], badge = a.nextElementSibling;
+      try {
+        const d = await (await fetch(a.dataset.errUrl)).json();
+        if (d.count > 0) { a.classList.add('bad-text'); badge.className = 'db-err-count bad-text small'; badge.textContent = ' ' + d.count + (d.more ? '+' : '') + '건'; a.title = d.last_msg || ''; }
+        else if (!d.error) { a.classList.add('muted'); }
+      } catch (e) { a.title = '조회 실패: ' + e; }
+    }
+  }
+  for (let k = 0; k < Math.min(4, links.length); k++) worker();
+})();
+</script>
 {% endif %}
 
 {% if no_logs %}

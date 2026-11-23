@@ -250,6 +250,15 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 | Ali MongoDB | ApsaraDB for MongoDB (복제 세트 · 샤딩) | `DescribeDBInstances`, `DescribeReplicaSetRole` / `DescribeShardingNetworkAddress`, `DescribeSecurityIps` |
 | ECS | ECS 설치형 DB (태그·이름 규칙, 기본은 `ec2_db` 규칙) + 보안그룹 규칙 | `DescribeInstances`, `DescribeSecurityGroupAttribute`, VPC `DescribeVpcs` |
 | DTS 메뉴 | DTS 마이그레이션 · 동기화 작업 (상태 · 진행률 · 지연 · 오류) | `DescribeDtsJobs` |
+| DB 로그 | RDS 오류 로그 · 슬로 쿼리, PolarDB 슬로 쿼리, MongoDB 오류 · 슬로 (화면을 열 때 실시간, SLS 불필요) | rds `DescribeErrorLogs` · `DescribeSlowLogRecords`, polardb `DescribeSlowLogRecords`, mongodb `DescribeErrorRecords` · `DescribeSlowLogRecords` |
+| 유지관리 | 예정된 운영 작업 (마이너 버전 업그레이드 · 장비 교체 등) | rds `DescribeActiveOperationTasks`, polardb `DescribePendingMaintenanceActions` |
+| 이벤트 | RDS 이벤트 (최근 14일, 페일오버 · 장애 · 유지관리 범주로 분류) | rds `DescribeEvents` |
+| 내부 도메인 | PrivateZone 영역 · 레코드 → DB 연결 주소 · IP 와 매칭 (글로벌, 계정당 1회) | pvtz `DescribeZones` · `DescribeZoneInfo` · `DescribeZoneRecords` |
+| 로드밸런서 | CLB(예전 SLB) · ALB · NLB 와 백엔드 서버 → ECS 설치형 DB · IP 와 매칭 | slb `DescribeLoadBalancers` · `DescribeLoadBalancerAttribute` · `DescribeHealthStatus`, alb/nlb `ListLoadBalancers` · `ListServerGroups` · `ListServerGroupServers` |
+| S3 · OSS | 버킷: 용량 · 객체 수, 공개 여부(ACL · 정책 · 퍼블릭 액세스 차단), 암호화, 버전 관리, 수명 주기 (6시간 주기) | OSS `ListBuckets` · `GetBucketInfo` · `GetBucketStat` · `GetBucketPublicAccessBlock` · `GetBucketPolicyStatus` · `GetBucketLifecycle` |
+| Lambda · FC | Function Compute 3.0 함수: 런타임(지원 종료 표시), VPC, **연결된 DB**(환경변수 호스트, 값은 저장 안 함) | fc `ListFunctions` (ACS3 서명) |
+
+알리바바의 지표(CloudMonitor)는 아직 지원하지 않습니다 — 메트릭 화면 · 지표 임계값 알림 · Lambda/FC 호출 수는 AWS 만.
 
 - **자격증명 (키 없이)**: `alicloud.auth.credential_source` 로 출발점을 정하고 각 계정 RAM Role 을 STS AssumeRole 합니다.
 
@@ -275,8 +284,10 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 - **주의 — 서버 위치**: ECS 인스턴스 RAM 역할은 **알리바바 ECS 위에서만** 얻을 수 있습니다. DBA Radar 를 AWS EC2 에서 운영하면
   키 없이 알리바바를 조회할 방법이 `oidc`(AWS 쪽에서 발급한 OIDC 토큰을 알리바바 OIDC 공급자로 신뢰) 뿐이므로,
   알리바바 ECS 에 DBA Radar(또는 수집 전용 인스턴스)를 따로 두는 구성을 검토하세요.
-- **RAM 권한 (읽기 전용)**: RDS · PolarDB · MongoDB · ECS · VPC · DTS 의 ReadOnly 시스템 정책
-  (예: `AliyunRDSReadOnlyAccess`, `AliyunPolardbReadOnlyAccess`, `AliyunMongoDBReadOnlyAccess`, `AliyunKvstoreReadOnlyAccess`,
+- **RAM 권한 (읽기 전용)**: RDS · PolarDB · MongoDB · ECS · VPC · DTS · PrivateZone · SLB(CLB) · ALB · NLB · OSS · FC 의 ReadOnly 시스템 정책
+  (예: `AliyunPrivateZoneReadOnlyAccess`, `AliyunSLBReadOnlyAccess`, `AliyunALBReadOnlyAccess`, `AliyunNLBReadOnlyAccess`,
+  `AliyunOSSReadOnlyAccess`, `AliyunFCReadOnlyAccess` — 권한이 없는 제품은 그 화면만 비고 나머지는 동작)
+  (예: `AliyunRDSReadOnlyAccess`, `AliyunPolardbReadOnlyAccess`, `AliyunMongoDBReadOnlyAccess`,
   `AliyunECSReadOnlyAccess`, `AliyunVPCReadOnlyAccess`, `AliyunDTSReadOnlyAccess` — 정확한 정책 이름은 RAM 콘솔에서 확인).
   권한이 없는 제품은 '조회 실패'에 한 번 표시하고 6시간 동안 다시 호출하지 않습니다.
 - **리전**: 생략하면 ECS `DescribeRegions` 로 전체 리전을 찾고, DB 가 없는 리전은 6시간마다만 다시 확인합니다.
@@ -456,4 +467,5 @@ python -m unittest tests.test_vmware -v           # 파일 하나만
 | `test_notify_policy.py` | 알림별 반복 주기 · 해소 · 조용한 시간(보류 · 기록 유지 · 변경 이력 보존 · 항상 보냄), 지표 규칙별 정책, 알림 상태(정상 · 문제 · 꺼짐 · 점검 전), 정책 입력 검증, 상태 표 · 대시보드 카드 |
 | `test_notify_server_mute.py` | 알림 × 서버 음소거(그 알림 · 그 서버만, 해소 포함, 모든 경로), 알림마다 서버 식별, 고를 수 있는 서버 목록, 상태 표의 음소거 표시, 화면 음소거 · 해제 |
 | `test_inventory_logs.py` | 인벤토리 로그 링크(종류 순서 · 엔진별 오류 필터 · Aurora 멤버 스트림), 오류 건수 API, 미리 조회, 알리바바 · VM 은 그대로 |
+| `test_alicloud_extra.py` | 알리바바 OSS 서명(공식 예제) · ACS3 서명, DB 로그, 유지관리 · 이벤트(범주), PrivateZone(PTR 제외), CLB/ALB/NLB(권한 없는 제품 건너뜀), OSS(공개 판정), FC(환경변수 값 미저장), 화면 · 리소스 연결 |
 | `test_structure.py` | 모든 모듈 import, 예전 모듈 제거 확인, 수집기 · 데이터셋 · 화면 라우트 연결 |

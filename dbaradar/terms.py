@@ -26,9 +26,11 @@ TERMS: dict[str, tuple[str, dict[str, str]]] = {
     "param_group": ("파라미터 그룹", {"aws": "DB 파라미터 그룹 · 클러스터 파라미터 그룹", "ali": "파라미터 템플릿"}),
     "option_group": ("옵션 그룹", {"aws": "옵션 그룹 (Oracle · SQL Server)", "ali": "해당 없음"}),
     "endpoint": ("엔드포인트", {"aws": "Endpoint", "ali": "연결 주소 (Connection String)", "vm": "호스트명"}),
-    "lb": ("로드밸런서", {"aws": "ELB (ALB · NLB · GWLB · Classic LB)", "ali": "SLB · ALB · NLB (수집 안 함)"}),
-    "private_dns": ("내부 도메인", {"aws": "Route 53 프라이빗 호스팅 영역", "ali": "PrivateZone (수집 안 함)"}),
-    "db_log": ("DB 로그", {"aws": "CloudWatch Logs", "ali": "SLS (수집 안 함)"}),
+    "lb": ("로드밸런서", {"aws": "ELB (ALB · NLB · GWLB · Classic LB)", "ali": "CLB(예전 SLB) · ALB · NLB"}),
+    "private_dns": ("내부 도메인", {"aws": "Route 53 프라이빗 호스팅 영역", "ali": "PrivateZone"}),
+    "db_log": ("DB 로그", {"aws": "CloudWatch Logs", "ali": "RDS · PolarDB · MongoDB 로그 API (오류 · 슬로 쿼리)"}),
+    "bucket": ("버킷", {"aws": "S3", "ali": "OSS"}),
+    "function": ("함수", {"aws": "Lambda", "ali": "Function Compute 3.0"}),
     "replication": ("데이터 복제", {"aws": "DMS (Database Migration Service)", "ali": "DTS (Data Transmission Service)"}),
     "rep_task": ("복제 작업", {"aws": "복제 태스크 (Replication Task)", "ali": "이전 · 동기화 작업 (DTS Job)"}),
     "rep_instance": ("복제 인스턴스", {"aws": "복제 인스턴스 (Replication Instance)", "ali": "DTS 인스턴스"}),
@@ -44,7 +46,7 @@ TERMS: dict[str, tuple[str, dict[str, str]]] = {
     "deletion_protection": ("삭제 방지", {"aws": "Deletion Protection", "ali": "삭제 보호 (Release Protection)"}),
     "encrypted": ("암호화", {"aws": "스토리지 암호화 (KMS)", "ali": "디스크 암호화 · TDE"}),
     "public_access": ("외부 공개", {"aws": "Publicly Accessible · 공인 IP", "ali": "인터넷 연결 주소 · EIP"}),
-    "events": ("이벤트", {"aws": "RDS · DMS 이벤트", "ali": "수집 안 함"}),
+    "events": ("이벤트", {"aws": "RDS · DMS 이벤트", "ali": "RDS 이벤트 (DescribeEvents)"}),
 }
 
 CLOUD_NAME = {"aws": "AWS", "ali": "알리바바", "vm": "VMware"}

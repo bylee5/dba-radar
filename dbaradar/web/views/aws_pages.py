@@ -1,14 +1,20 @@
-"""AWS 전용 화면: 내부 도메인 · S3 · Lambda · 로드밸런서(ELB) · 이벤트 · DB 로그(CloudWatch)."""
+"""내부 도메인 · S3/OSS · Lambda/Function Compute · 로드밸런서 · 이벤트 · DB 로그 화면.
+
+AWS(Route 53 · S3 · Lambda · ELB · CloudWatch)와 알리바바(PrivateZone · OSS · FC · CLB/ALB/NLB · DB 로그 API)를
+같은 행 형식으로 함께 보여준다 (클라우드 필터로 나눠 보기)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
 from flask import abort, request
 
-from ... import terms
+from ... import alicloud, terms
 from ..context import AWS_DB_SUFFIXES, fsnap, page, top_level
 from ..core import app, svc
 from ..filters import status_class
+
+
+ALI_DB_SUFFIXES = (".rds.aliyuncs.com", ".polardb.rds.aliyuncs.com", ".mongodb.rds.aliyuncs.com")
 
 
 @app.route("/domains")
@@ -20,12 +26,12 @@ def domains():
         records = [r for r in records if r["db_key"]]
     elif show == "unmatched":
         records = [r for r in records if not r["db_key"]]
-    db_rows = [d for d in snap["dbs"] if (top_level(d) or d["domains"]) and terms.cloud_of(d) == "aws"]  # Route 53 은 AWS DB 만
+    db_rows = [d for d in snap["dbs"] if (top_level(d) or d["domains"]) and terms.cloud_of(d) in ("aws", "ali")]  # Route 53 · PrivateZone
     no_dom = {(d["account"], d["region"], d["id"]) for d in db_rows if top_level(d) and not d["domains"]}
     # 내부 도메인이 있는 DB 먼저 (클러스터 멤버는 클러스터와 같은 묶음으로 따라감, 안정 정렬)
     db_rows.sort(key=lambda d: (d["account"], d["region"], d.get("cluster_id") or d["id"]) in no_dom)
     orphan = [r for r in snap["records"] if not r["db_key"]
-              and any(v.lower().endswith(AWS_DB_SUFFIXES) for v in r["values"])]
+              and any(v.lower().endswith(AWS_DB_SUFFIXES + ALI_DB_SUFFIXES) for v in r["values"])]
     return page("domains.html", snap=snap, records=records, db_rows=db_rows, zones=snap["zones"], show=show,
                 n_no_domain=len(no_dom), n_orphan=len(orphan),
                 n_public=sum(1 for z in snap["zones"] if not z["private"]))
@@ -190,8 +196,39 @@ def logs():
         r["db"] = snap["db_by_key"].get(r["db_key"]) if r["db_key"] else None
         db_rows.append(r)
     db_rows.sort(key=lambda r: (not r["never"], r["account"], r["region"], r["source"], r["label"]))
+    ali_dbs = [d for d in snap["dbs"] if top_level(d) and alicloud.dblogs.kinds(d)]
     return page("logs.html", snap=snap, groups=groups, sources=sources, source=source, no_logs=no_logs,
-                view=view, db_rows=db_rows)
+                view=view, db_rows=db_rows, ali_dbs=ali_dbs)
+
+
+ALI_LOG_RANGES = [(60, "1시간"), (360, "6시간"), (1440, "24시간"), (4320, "3일"), (10080, "7일")]
+ALI_LOG_LIMIT = 500
+
+
+@app.route("/logs/ali")
+def ali_log_view():
+    """알리바바 DB 로그 (오류 · 슬로 쿼리) — DB 제품 API 로 실시간 조회."""
+    snap = svc().snapshot()
+    d = snap["db_by_key"].get(request.args.get("key", ""))
+    if not d or not alicloud.dblogs.kinds(d):
+        abort(404)
+    kinds = alicloud.dblogs.kinds(d)
+    log_type = request.args.get("type", kinds[0])
+    if log_type not in kinds:
+        log_type = kinds[0]
+    try:
+        minutes = int(request.args.get("minutes", 60))
+    except ValueError:
+        minutes = 60
+    minutes = minutes if minutes in dict(ALI_LOG_RANGES) else 60
+    error, events = None, []
+    try:
+        events = svc().ali_log_events(d, log_type, minutes, ALI_LOG_LIMIT)
+    except Exception as e:  # noqa: BLE001
+        error = f"{type(e).__name__}: {e}"[:300]
+    types = [(k, t) for k, t in (("error", "오류 로그"), ("slow", "슬로 쿼리")) if k in kinds]
+    return page("ali_log_view.html", d=d, log_type=log_type, minutes=minutes, ranges=ALI_LOG_RANGES, types=types,
+                events=events, error=error, limit=ALI_LOG_LIMIT)
 
 
 # 로그 강조 키워드 (대소문자 무시, 단어 단위). config.yaml 의 logs.highlight.error / warn 으로 교체 가능

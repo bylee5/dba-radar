@@ -861,6 +861,95 @@ _ALI_DTS = {
 }
 
 
+# ---- 알리바바 유지관리 · 이벤트 · PrivateZone · 로드밸런서 · DB 로그 (데모)
+_ALI.update({
+    ("rds", "cn-shanghai", "DescribeActiveOperationTasks"): {"Items": [
+        {"InsName": "rm-uf6demo01", "DbType": "mysql", "TaskType": "rds_apsaradb_upgrade", "TaskTypeEn": "Minor version upgrade",
+         "ImpactEn": "Transient disconnection", "Status": 3, "SwitchTime": "2026-12-05T18:00:00Z", "Deadline": "2026-12-10T18:00:00Z"}],
+        "TotalRecordCount": 1},
+    ("polardb", "cn-hangzhou", "DescribePendingMaintenanceActions"): {"Items": [
+        {"DBClusterId": "pc-bp1demo", "TaskType": "DatabaseSoftwareUpgrading", "Status": 2,
+         "SwitchTime": "2026-12-12T17:00:00Z", "Deadline": "2026-12-20T17:00:00Z"}], "TotalRecordCount": 1},
+    ("rds", "cn-shanghai", "DescribeEvents"): {"EventItems": {"EventItems": [
+        {"EventId": 1, "EventName": "HaSwitch", "EventType": "NetworkInterruption", "EventReason": "primary instance failure",
+         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": "2026-11-20T03:10:00Z"},
+        {"EventId": 2, "EventName": "MinorVersionUpgrade", "EventType": "InstanceMaintenance", "EventReason": "scheduled",
+         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": "2026-11-18T19:00:00Z"}]}, "TotalRecordCount": 2},
+    ("pvtz", None, "DescribeZones"): {"Zones": {"Zone": [
+        {"ZoneId": "zone-demo1", "ZoneName": "cn.internal", "RecordCount": 2, "IsPtr": False, "Remark": "중국 내부 도메인"}]},
+        "TotalItems": 1},
+    ("pvtz", None, "DescribeZoneInfo"): {"BindVpcs": {"Vpc": [{"VpcId": "vpc-uf6demo", "RegionId": "cn-shanghai"}]}},
+    ("pvtz", None, "DescribeZoneRecords"): {"Records": {"Record": [
+        {"Rr": "order-db", "Type": "CNAME", "Value": "rm-uf6demo01.mysql.rds.aliyuncs.com", "Ttl": 60},
+        {"Rr": "legacy-db", "Type": "A", "Value": "172.16.1.50", "Ttl": 60}]}, "TotalItems": 2},
+    ("slb", "cn-shanghai", "DescribeLoadBalancers"): {"LoadBalancers": {"LoadBalancer": [
+        {"LoadBalancerId": "lb-uf6demo", "LoadBalancerName": "cn-legacy-db-lb", "Address": "172.16.1.200",
+         "AddressType": "intranet", "LoadBalancerStatus": "active", "VpcId": "vpc-uf6demo"}]}, "TotalCount": 1},
+    ("slb", "cn-shanghai", "DescribeLoadBalancerAttribute"): {
+        "ListenerPortsAndProtocol": {"ListenerPortAndProtocol": [{"ListenerPort": 3306, "ListenerProtocol": "tcp"}]},
+        "BackendServers": {"BackendServer": [{"ServerId": "i-uf6demodb", "Weight": 100}]}},
+    ("slb", "cn-shanghai", "DescribeHealthStatus"): {"BackendServers": {"BackendServer": [
+        {"ServerId": "i-uf6demodb", "Port": 3306, "ServerHealthStatus": "normal"}]}},
+    ("alb", "cn-shanghai", "ListLoadBalancers"): {"LoadBalancers": [
+        {"LoadBalancerId": "alb-demo", "LoadBalancerName": "cn-web-alb", "DNSName": "alb-demo.cn-shanghai.alb.aliyuncs.com",
+         "AddressType": "Internet", "LoadBalancerStatus": "Active", "VpcId": "vpc-uf6demo"}]},
+    ("alb", "cn-shanghai", "ListServerGroups"): {"ServerGroups": [
+        {"ServerGroupId": "sgp-demo", "ServerGroupName": "web", "ServerGroupType": "Instance", "Protocol": "HTTP",
+         "RelatedLoadBalancerIds": ["alb-demo"]}]},
+    ("alb", "cn-shanghai", "ListServerGroupServers"): {"Servers": [
+        {"ServerId": "i-uf6demoweb", "ServerType": "Ecs", "Port": 80, "Status": "Available"}]},
+    ("rds", "cn-shanghai", "DescribeErrorLogs"): {"Items": {"ErrorLog": [
+        {"CreateTime": "2026-11-23T02:50:00Z", "ErrorInfo": "[ERROR] [MY-010584] Replica I/O for channel '': error reconnecting to source"},
+        {"CreateTime": "2026-11-23T02:40:00Z", "ErrorInfo": "[Warning] Aborted connection 123 to db: 'order'"}]}, "TotalRecordCount": 2},
+    ("rds", "cn-shanghai", "DescribeSlowLogRecords"): {"Items": {"SQLSlowRecord": [
+        {"ExecutionStartTime": "2026-11-23T02:55:00Z", "QueryTimes": 8, "QueryTimeMS": 8120, "ParseRowCounts": 1500000,
+         "DBName": "order", "SQLText": "SELECT * FROM orders WHERE email = 'kim@example.com'"}]}, "TotalRecordCount": 1},
+    ("polardb", "cn-hangzhou", "DescribeSlowLogRecords"): {"Items": {"SQLSlowRecord": [
+        {"ExecutionStartTime": "2026-11-23T02:30:00Z", "QueryTimes": 3, "ParseRowCounts": 90000, "DBName": "game",
+         "DBNodeId": "pi-bp1w01", "SQLText": "UPDATE score SET v = v + 1 WHERE uid = 7"}]}, "TotalRecordCount": 1},
+})
+
+_OSS_LIST = b"""<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult><Buckets>
+<Bucket><Name>cn-order-backup</Name><Location>oss-cn-shanghai</Location><CreationDate>2024-03-02T01:00:00.000Z</CreationDate><StorageClass>Standard</StorageClass></Bucket>
+<Bucket><Name>cn-static-public</Name><Location>oss-cn-hangzhou</Location><CreationDate>2023-07-01T01:00:00.000Z</CreationDate><StorageClass>Standard</StorageClass></Bucket>
+</Buckets><IsTruncated>false</IsTruncated></ListAllMyBucketsResult>"""
+_OSS_BUCKET = {
+    "cn-order-backup": {
+        "bucketInfo": b"<BucketInfo><Bucket><AccessControlList><Grant>private</Grant></AccessControlList><Versioning>Enabled</Versioning><ServerSideEncryptionRule><SSEAlgorithm>KMS</SSEAlgorithm></ServerSideEncryptionRule></Bucket></BucketInfo>",
+        "stat": b"<BucketStat><Storage>536870912000</Storage><ObjectCount>12000</ObjectCount></BucketStat>",
+        "publicAccessBlock": b"<PublicAccessBlockConfiguration><BlockPublicAccess>true</BlockPublicAccess></PublicAccessBlockConfiguration>",
+        "policyStatus": b"<PolicyStatus><IsPublic>false</IsPublic></PolicyStatus>",
+        "lifecycle": b"<LifecycleConfiguration><Rule><ID>r1</ID><Status>Enabled</Status><Expiration><Days>90</Days></Expiration></Rule></LifecycleConfiguration>"},
+    "cn-static-public": {
+        "bucketInfo": b"<BucketInfo><Bucket><AccessControlList><Grant>public-read</Grant></AccessControlList><Versioning></Versioning><ServerSideEncryptionRule><SSEAlgorithm>None</SSEAlgorithm></ServerSideEncryptionRule></Bucket></BucketInfo>",
+        "stat": b"<BucketStat><Storage>1073741824</Storage><ObjectCount>3400</ObjectCount></BucketStat>"},
+}
+_FC_FUNCS = {"cn-shanghai": [
+    {"functionName": "cn-order-sync", "runtime": "python3.10", "memorySize": 512, "timeout": 60, "handler": "index.handler",
+     "lastModifiedTime": "2026-10-01T03:00:00Z", "environmentVariables": {"DB_HOST": "rm-uf6demo01.mysql.rds.aliyuncs.com", "DB_PASSWORD": "x"},
+     "vpcConfig": {"vpcId": "vpc-uf6demo", "vSwitchIds": ["vsw-uf6a"], "securityGroupId": "sg-uf6demo"},
+     "logConfig": {"project": "fc-logs", "logstore": "order"}},
+    {"functionName": "cn-old-report", "runtime": "nodejs12", "memorySize": 128, "timeout": 10, "handler": "index.handler"}]}
+
+
+def demo_ali_oss(self, method, host, resource, query=""):
+    """데모: OSS 응답 (XML)."""
+    from .alicloud import AliError
+    if resource == "/":
+        return _OSS_LIST
+    bucket, _, sub = resource.strip("/").partition("/?")
+    v = (_OSS_BUCKET.get(bucket) or {}).get(sub)
+    if v is None:
+        raise AliError("NoSuchConfiguration" if sub != "publicAccessBlock" else "NoSuchPublicAccessBlockConfiguration", "none", 404)
+    return v
+
+
+def demo_ali_roa(self, method, host, path, action, version, query=None):
+    """데모: Function Compute 3.0 ListFunctions."""
+    region = host.split(".")[1] if host.count(".") >= 3 else ""
+    return {"functions": _FC_FUNCS.get(region, [])}
+
+
 def demo_ali_call(self, product, region, action, params=None):
     """데모: 알리바바 API 대신 고정 응답. MongoDB 는 권한 없음 오류를 흉내낸다."""
     from .alicloud import AliError
@@ -868,6 +957,8 @@ def demo_ali_call(self, product, region, action, params=None):
         return {"Regions": {"Region": [{"RegionId": "cn-shanghai"}, {"RegionId": "cn-hangzhou"}]}}
     if action == "DescribeDtsJobs":
         return {"DtsJobList": _ALI_DTS.get((params or {}).get("JobType"), []) if region == "cn-shanghai" else []}
+    if action == "GetCallerIdentity":
+        return {"AccountId": "1234567890123456"}
     if product == "mongo":
         raise AliError("Forbidden.RAM", "User not authorized to operate on the specified resource.", 403)
     return _ALI.get((product, region, action)) or {}

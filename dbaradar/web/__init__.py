@@ -33,8 +33,10 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
     """설정을 읽어 Service 를 만들고 백그라운드 수집을 시작한다 (demo=True 면 가짜 응답)."""
     if demo:
         from .. import alicloud, aws
-        from ..demo import DEMO_CONFIG, FakeAccount, FakeVCenter, demo_ali_call
-        alicloud.AliAccount.call = demo_ali_call  # 데모: 알리바바 API 대신 고정 응답
+        from ..demo import DEMO_CONFIG, FakeAccount, FakeVCenter, demo_ali_call, demo_ali_oss, demo_ali_roa
+        alicloud.AliAccount.call = demo_ali_call  # 데모: 알리바바 API 대신 고정 응답 (OSS · FC 포함)
+        alicloud.AliAccount.oss = demo_ali_oss
+        alicloud.AliAccount.roa = demo_ali_roa
         cfg = DEMO_CONFIG
         core.SERVICE = Service(cfg, api=aws, account_factory=FakeAccount, vm_client=FakeVCenter,
                                history=History(os.path.join("data", "history-demo.db")))
