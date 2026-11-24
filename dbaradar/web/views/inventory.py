@@ -148,12 +148,18 @@ def _db_err_loader(d: dict, errs: list[dict]):
     return load
 
 
-def warm_db_log_errors():
-    """수집이 끝난 뒤: 오류 로그가 있는 DB 의 최근 24시간 오류 건수를 미리 조회해 캐시 (화면 로딩을 기다리지 않게)."""
-    snap = svc().snapshot()
+def db_log_error_summary(snap: dict, fetch: bool = True) -> dict:
+    """DB 키 → 최근 24시간 오류 로그 요약 {count, more, last_ts, last_msg, recent}.
+    fetch=True: 오래된 값은 다시 조회 (수집 직후 · 알림 판정), False: 이미 조회해 둔 값만 (화면 · 미리보기)."""
+    out: dict = {}
     jobs = []
     for d in snap["dbs"]:
         if cloud_of(d) not in ("aws", "ali"):
+            continue
+        if not fetch:
+            v = DB_ERR_CACHE.peek(("db-log-err", d["key"]))
+            if v:
+                out[d["key"]] = v
             continue
         errs = db_log_links(d, snap)["errors"]
         if errs:
@@ -162,12 +168,21 @@ def warm_db_log_errors():
     def one(job):
         d, errs = job
         try:
-            DB_ERR_CACHE.get(("db-log-err", d["key"]), _db_err_loader(d, errs), max_age=DB_ERR_MAX_AGE)
+            return d["key"], DB_ERR_CACHE.get(("db-log-err", d["key"]), _db_err_loader(d, errs), max_age=DB_ERR_MAX_AGE)
         except Exception:  # noqa: BLE001 - 화면에서 다시 시도
-            pass
+            return d["key"], None
     with ThreadPoolExecutor(max_workers=DB_ERR_WORKERS) as ex:
-        list(ex.map(one, jobs))
-    return len(jobs)
+        for k, v in ex.map(one, jobs):
+            if v:
+                out[k] = v
+    return out
+
+
+def warm_db_log_errors():
+    """수집이 끝난 뒤: 오류 로그가 있는 DB 의 최근 24시간 오류 건수를 미리 조회해 캐시 (화면 로딩을 기다리지 않게)."""
+    snap = svc().snapshot()
+    db_log_error_summary(snap)
+    return sum(1 for d in snap["dbs"] if cloud_of(d) in ("aws", "ali") and db_log_links(d, snap)["errors"])
 
 
 @app.route("/api/db-log-errors")

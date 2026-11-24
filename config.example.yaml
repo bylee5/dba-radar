@@ -147,7 +147,13 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
 #        severity: warn, kinds: [RDS, Aurora], accounts: ["prod-*"], destinations: [dba]}
 #     - {id: disk90, name: "디스크 90%", source: metric, metric: disk_used, op: ">=", threshold: 90, minutes: 10,
 #        severity: bad, destinations: [dba, oncall]}
-#     # topic: replication | domain | inventory | events | recommendations | db_config | collect_errors
+#     - {id: dblog, name: "DB 오류 로그", source: data, topic: db_logs, options: {window: "60"}, destinations: [dba]}
+#     - {id: s3pub, name: "공개 버킷", source: data, topic: s3, options: {checks: [public, no_encryption]}, destinations: [dba]}
+#     - {id: fn, name: "Lambda 오류", source: data, topic: lambda, options: {checks: [errors, deprecated], scope: [db]},
+#        destinations: [dba]}
+#     - {id: lb, name: "LB 비정상 대상", source: data, topic: lb, options: {checks: [unhealthy, public_db], scope: [db]},
+#        destinations: [dba]}
+#     # topic: replication | db_logs | domain | inventory | events | recommendations | s3 | lambda | lb | db_config | collect_errors
 #     # metric: cpu | disk_used | mem_used | iops | net | mem_free | conn | replica_lag
 
 vmware:                         # 사내 VMware vCenter 의 DB 서버 VM (없으면 이 항목 삭제)

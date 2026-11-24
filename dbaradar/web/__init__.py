@@ -78,6 +78,8 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
             lambda: core.NOTIFIER.enabled and core.NOTIFIER.run(core.SERVICE.snapshot(), core.SERVICE.history))
         # 지표 임계값: 수집과 별도로 점검 주기마다 (CloudWatch)
         core.NOTIFIER.start_metric_loop(lambda: core.SERVICE.snapshot(), lambda name: core.SERVICE._acct(name))
+    # 알림 'DB 로그 오류': 인벤토리 '오류' 링크와 같은 조회 결과(캐시)를 함께 씀
+    core.NOTIFIER.db_log_source = inventory.db_log_error_summary
     core.SERVICE.start_collector(interval)
     return app
 

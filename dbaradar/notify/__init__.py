@@ -3,8 +3,9 @@
 알림은 사이트의 [알림 설정 → ＋ 알림 만들기] 에서 하나씩 만든다.
   알림 하나 = 항목 + 조건 + 대상(계정 · 유형) + 받는 곳(Slack 대상) + 반복 주기 · 해소 · 조용한 시간
   항목: CloudWatch 지표 (CPU · 디스크 · 메모리 · IOPS · 네트워크 …)                      → metrics.py, 지표 점검 주기마다
-        데이터 수집 항목 (DMS · DTS 복제, 내부 도메인 변경, DB 인벤토리 서버 추가 · 삭제,
-                          이벤트, 권장사항, DB 설정 변경, 조회 실패)                        → alerts.py, 수집이 끝날 때마다
+        데이터 수집 항목 (DMS · DTS 복제, DB 로그 오류, 내부 도메인 변경, DB 인벤토리 서버 추가 · 삭제,
+                          이벤트, 권장사항, S3 · OSS, Lambda · FC, 로드밸런서, DB 설정 변경, 조회 실패)
+                                                                                         → alerts.py, 수집이 끝날 때마다
 판정 결과는 받는 곳(Slack 대상)마다 반복을 걸러(dedup) 보낸다(slack).
 알림을 새로 만들거나 받는 곳에 새로 넣으면, 그때 있는 문제는 기록만 하고 시작 안내 한 번 — 이후 새로 생기거나
 상태가 바뀐 것만 보낸다 (알림마다 따로).
@@ -97,6 +98,9 @@ class Notifier:
         self._wake = threading.Event()
         self.base_settings = settings
         self.metric_status: dict = {}
+        # DB 로그 오류 요약: (스냅샷, fetch) → {DB 키: {count, more, last_ts, last_msg, recent}}.
+        # fetch=False 면 이미 조회해 둔 값만 (화면 · 미리보기 — 로그를 새로 읽지 않음). 웹에서 연결 (web/__init__.py)
+        self.db_log_source = None
         conf, self.source = config_mod.load(self.config_notify, data_dir)
         self._apply(conf)
 
@@ -177,8 +181,10 @@ class Notifier:
             return alerts_mod.SEVERITY_RANK.get(x.get("severity"), 0) >= alerts_mod.SEVERITY_RANK.get(a.get("min_severity") or "info", 0)
         return True
 
-    def data_items(self, a: dict, snap: dict, changes=None, now_dt: datetime | None = None) -> list[dict]:
-        items = alerts_mod.for_topic(a["topic"], snap, self.settings, changes, a.get("options"), now_dt)
+    def data_items(self, a: dict, snap: dict, changes=None, now_dt: datetime | None = None, fetch: bool = True) -> list[dict]:
+        src = self.db_log_source
+        db_logs = (lambda: src(snap, fetch) or {}) if src else None
+        items = alerts_mod.for_topic(a["topic"], snap, self.settings, changes, a.get("options"), now_dt, db_logs)
         return self._stamp(a, [x for x in items if self._matches(a, x)])
 
     def _recent_changes(self, history, days: int = 1) -> list[dict]:
@@ -249,6 +255,16 @@ class Notifier:
         if t == "domain":
             return [(f'r53|{r["account"]}|{r["zone_id"]}|{r["name"]}|{r["rtype"]}|{r.get("routing", "")}',
                      f'{r["name"]} ({r["rtype"]} · {r["account"]})') for r in snap.get("records") or [] if r.get("zone_id")]
+        if t == "s3":
+            return [(f's3:{b["account"]}:{b["name"]}', f'{b["name"]} ({b["account"]})') for b in snap.get("s3") or []]
+        if t == "lambda":
+            return [(f'fn:{f["account"]}:{f["region"]}:{f["name"]}', f'{f["name"]} ({f["account"]} · {f["region"]})')
+                    for f in snap.get("lambdas") or []]
+        if t == "lb":
+            seen = {}
+            for x in snap.get("elbs") or []:
+                seen.setdefault(f'lb:{x["account"]}:{x["region"]}:{x["lb_name"]}', f'{x["lb_name"]} ({x["account"]} · {x["region"]})')
+            return list(seen.items())
         if t == "collect_errors":
             return [(f"acct:{x}", f"계정 {x}") for x in sorted({d["account"] for d in dbs} | {e["account"] for e in snap.get("errors") or []})]
         return [(d["key"], f'{d.get("label") or d["id"]} ({d["kind"]} · {d["account"]})')
@@ -307,10 +323,10 @@ class Notifier:
                 items = self.data_items(a, snap, recent, now_dt)
                 row.update(state="info", items=items, count=len(items), note=f"최근 24시간 {len(items)}건")
             elif a["topic"] == "events":
-                items = self.data_items(a, snap, None, now_dt)
+                items = self.data_items(a, snap, None, now_dt, fetch=False)
                 row.update(state="info", items=items, count=len(items), note=f"최근 24시간 {len(items)}건")
-            else:
-                items = self.data_items(a, snap, None, now_dt)
+            else:   # 화면 표시: DB 로그는 이미 조회해 둔 값만
+                items = self.data_items(a, snap, None, now_dt, fetch=False)
                 row.update(state="problem" if items else "ok", items=items, count=len(items))
             rows.append(row)
         for row in rows:  # 심각도별 건수 · 음소거 중인 건수 (받는 곳 하나라도) · 서버별 음소거
@@ -328,14 +344,14 @@ class Notifier:
             scope = policy_mod.pid_for(a["id"])
             hist = a["topic"] in alerts_mod.HISTORY_TOPICS
             if not r.store.scope_ready(scope):
-                starting.append((a, [] if hist else self.data_items(a, snap, None, now_dt)))
+                starting.append((a, [] if hist else self.data_items(a, snap, None, now_dt, fetch=not peek)))
                 continue
             rows = []
             if hist and history is not None:
                 last = int(r.store.meta(_chg_cursor(a["id"])) or 0)
                 rows = history.changes_after(last)
                 cursors[a["id"]] = max([c["id"] for c in rows], default=last)
-            items += self.data_items(a, snap, rows, now_dt)
+            items += self.data_items(a, snap, rows, now_dt, fetch=not peek)
             ready.append(a["id"])
         return starting, ready, items, cursors
 

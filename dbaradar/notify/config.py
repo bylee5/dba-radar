@@ -226,9 +226,15 @@ def alert_from_form(form, conf: dict) -> tuple[dict, list[str]]:
         for name, (label, choices, _) in (t.get("options") or {}).items():
             valid = [v for v, _ in choices]
             vals = [v for v in form.getlist("opt_" + name) if v in valid]
-            if not vals and name != "categories":
+            if not vals and name not in ("categories", "scope"):   # 비우면 '전부' 인 선택
                 errors.append(f"{label}: 하나 이상 고르세요.")
             opts[name] = vals
+        for name, (label, choices, default) in (t.get("select") or {}).items():
+            v = get("opt_" + name, default)
+            if v not in [c for c, _ in choices]:
+                errors.append(f"{label}: 목록에서 고르세요.")
+                v = default
+            opts[name] = v
         a["options"] = opts
         a["min_severity"] = get("min_severity", "info") if get("min_severity", "info") in SEVERITY_RANK else "info"
     else:

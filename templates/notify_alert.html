@@ -54,7 +54,12 @@
   {% for k, t in topics.items() %}
   <div class="cond" data-for="data:{{ k }}">
     <p class="muted small">{{ t.desc }}</p>
-    {% if t.options %}<table class="form-grid small">
+    {% if t.options or t.select %}<table class="form-grid small">
+      {% for name, opt in (t.select or {}).items() %}{% set label, choices, default = opt %}
+      {% set cur = (a.options or {}).get(name) if a.topic == k else default %}
+      <tr><th>{{ label }}</th><td><select name="opt_{{ name }}">{% for v, txt in choices %}<option value="{{ v }}" {{ 'selected' if v == (cur|string) }}>{{ txt }}</option>{% endfor %}</select>
+        {% if name == 'window' %}<span class="muted">오류가 있으면 알림 (반복 주기마다 다시), 이 시간 동안 새 오류가 없으면 '해소'</span>{% endif %}</td></tr>
+      {% endfor %}
       {% for name, opt in t.options.items() %}{% set label, choices, default = opt %}
       {% set cur = (a.options or {}).get(name) if a.topic == k else default %}
       <tr><th>{{ label }}</th><td>{% for v, txt in choices %}<label class="opt"><input type="checkbox" name="opt_{{ name }}" value="{{ v }}" {{ 'checked' if v in (cur or []) }}> {{ txt }}</label> {% endfor %}</td></tr>

@@ -134,7 +134,8 @@ def notify_settings_alert():
     elif source == "data" and key in catalog.DATA_TOPICS:
         t = catalog.DATA_TOPICS[key]
         a.update(source="data", topic=key, min_severity="info",
-                 options={k: list(v[2]) for k, v in (t.get("options") or {}).items()})
+                 options={**{k: list(v[2]) for k, v in (t.get("options") or {}).items()},
+                          **{k: v[2] for k, v in (t.get("select") or {}).items()}})
     return _alert_page(a)
 
 

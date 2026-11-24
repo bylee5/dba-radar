@@ -12,6 +12,10 @@
   events           이벤트 (AWS RDS · DMS · EC2 예약 · 알리바바 RDS) — 최근 24시간 안에 생긴 것만, 한 번씩
   recommendations  권장사항 (AWS RDS 권장사항 · 자체 점검)
   collect_errors   계정 · 데이터셋 조회 실패 (권한 · 자격증명)
+  s3               S3 · OSS 버킷 — 공개 · 공개 차단 꺼짐 · 암호화 없음 · 버전 관리 꺼짐
+  lambda           Lambda · FC 함수 — 최근 24시간 오류 · 스로틀, 지원 종료(예정) 런타임
+  lb               로드밸런서 — 비정상 대상, 인터넷 공개 로드밸런서가 DB 로 연결
+  db_logs          DB 오류 로그 — 엔진별 오류 필터, 최근 N분 안에 오류가 있으면 (오류가 멈추면 해소)
 지표 임계값(CloudWatch) 은 metrics.py.
 """
 from __future__ import annotations
@@ -223,6 +227,142 @@ def recommendation_alerts(snap: dict, settings: dict, options: dict | None = Non
     return (aws_rec_alerts(snap) if "aws" in srcs else []) + (check_alerts(snap, settings) if "checks" in srcs else [])
 
 
+# ---------------------------------------------------------------- S3 · OSS 버킷
+S3_CHECKS = {   # 점검 → (화면 이름, 심각도)
+    "public": ("공개 버킷", "bad"), "open": ("공개 차단 꺼짐", "warn"),
+    "no_encryption": ("기본 암호화 없음", "warn"), "no_versioning": ("버전 관리 꺼짐", "info"),
+}
+
+
+def s3_alerts(snap: dict, options: dict | None = None) -> list[dict]:
+    """버킷 설정 점검 — options.checks: 고른 점검 (기본: 공개 · 암호화 없음)."""
+    checks = set((options or {}).get("checks") or ("public", "no_encryption"))
+    out = []
+    for b in snap.get("s3") or []:
+        found = []
+        if b.get("public") == "public":
+            found.append("public")
+        elif b.get("public") == "open":
+            found.append("open")
+        if b.get("encryption") == "없음":
+            found.append("no_encryption")
+        if b.get("versioning") in ("Disabled", "Suspended"):
+            found.append("no_versioning")
+        svc = "OSS" if b.get("cloud") == "ali" else "S3"
+        for c in found:
+            if c not in checks:
+                continue
+            name, sev = S3_CHECKS[c]
+            out.append({
+                "key": f's3|{b["account"]}|{b["name"]}|{c}', "state": "on", "severity": sev, "account": b["account"],
+                "title": f'[{svc}] {b["name"]} — {name}', "text": f'{b["account"]} · {b.get("region") or "-"}',
+                "path": "/s3", "server": f's3:{b["account"]}:{b["name"]}', "server_label": f'{svc} {b["name"]}',
+            })
+    return out
+
+
+# ---------------------------------------------------------------- Lambda · Function Compute
+LAMBDA_CHECKS = {"errors": ("오류", "warn"), "throttles": ("스로틀", "warn"),
+                 "deprecated": ("지원 종료 런타임", "warn"), "ending": ("지원 종료 예정 런타임", "info")}
+
+
+def lambda_alerts(snap: dict, options: dict | None = None) -> list[dict]:
+    """함수 점검 — 최근 24시간 오류 · 스로틀(CloudWatch 지표를 수집할 때), 런타임 지원 종료.
+    options.checks: 고른 점검, options.scope: ["db"] 이면 DB 와 연결된 함수만."""
+    opts = options or {}
+    checks = set(opts.get("checks") or ("errors", "deprecated"))
+    db_only = "db" in (opts.get("scope") or [])
+    out = []
+    for f in snap.get("lambdas") or []:
+        if db_only and not f.get("db_links"):
+            continue
+        svc = "FC" if f.get("cloud") == "ali" else "Lambda"
+        base = {"account": f["account"], "path": "/lambda", "server": f'fn:{f["account"]}:{f["region"]}:{f["name"]}',
+                "server_label": f'{svc} {f["name"]}'}
+        dbs = ", ".join(x["db_label"] for x in (f.get("db_links") or [])[:3])
+        where = f'{f["account"]} · {f["region"]}' + (f" · DB {dbs}" if dbs else "")
+
+        def add(check, state, text):
+            name, sev = LAMBDA_CHECKS[check]
+            out.append({**base, "key": f'fn|{f["account"]}|{f["region"]}|{f["name"]}|{check}', "state": state,
+                        "severity": sev, "title": f'[{svc}] {f["name"]} — {name}', "text": text})
+        if "errors" in checks and (f.get("errors") or 0) > 0:
+            add("errors", "on", f'{where} · 최근 24시간 오류 {f["errors"]:,}회 / 호출 {f.get("invocations") or 0:,}회')
+        if "throttles" in checks and (f.get("throttles") or 0) > 0:
+            add("throttles", "on", f'{where} · 최근 24시간 스로틀 {f["throttles"]:,}회')
+        rs = f.get("runtime_status")
+        if rs in ("deprecated", "ending") and rs in checks:
+            add(rs, "on", f'{where} · 런타임 {f.get("runtime")}')
+    return out
+
+
+# ---------------------------------------------------------------- 로드밸런서
+BAD_HEALTH = {"unhealthy", "outofservice", "unavailable"}
+
+
+def lb_alerts(snap: dict, options: dict | None = None) -> list[dict]:
+    """로드밸런서 점검 — options.checks: unhealthy(비정상 대상) · public_db(인터넷 공개 LB 가 DB 로 연결),
+    options.scope: ["db"] 이면 DB 로 연결된 대상 그룹만 (비정상 대상 점검)."""
+    opts = options or {}
+    checks = set(opts.get("checks") or ("unhealthy", "public_db"))
+    db_only = "db" in (opts.get("scope") or [])
+    out = []
+    for x in snap.get("elbs") or []:
+        dbt = {t["id"]: t["db_label"] for t in x.get("db_targets") or []}
+        svc = "알리바바 LB" if x.get("cloud") == "ali" else "로드밸런서"
+        label = x["lb_name"] + (f' / {x["tg_name"]}' if x.get("tg_name") else "")
+        base = {"account": x["account"], "path": "/elb", "server": f'lb:{x["account"]}:{x["region"]}:{x["lb_name"]}',
+                "server_label": f'{svc} {x["lb_name"]}'}
+        if "unhealthy" in checks and (dbt or not db_only):
+            bad = [t for t in x.get("targets") or [] if str(t.get("health") or "").lower() in BAD_HEALTH]
+            if bad:
+                total = len(x.get("targets") or [])
+                lines = [f'{t["id"]}{" (DB " + dbt[t["id"]] + ")" if t["id"] in dbt else ""}: {t.get("health")}'
+                         + (f' — {t["reason"]}' if t.get("reason") else "") for t in bad[:10]]
+                out.append({**base, "key": f'lb|{x["account"]}|{x["region"]}|{x["lb_arn"]}|{x.get("tg_arn") or ""}',
+                            "state": f"unhealthy={len(bad)}", "severity": "bad" if len(bad) == total else "warn",
+                            "title": f'[{svc}] {label} — 비정상 대상 {len(bad)}/{total}',
+                            "text": f'{x["account"]} · {x["region"]}' + (f' · DB {", ".join(sorted(set(dbt.values())))}' if dbt else ""),
+                            "detail": "\n".join(lines)})
+        if "public_db" in checks and dbt and x.get("scheme") == "internet-facing":
+            out.append({**base, "key": f'lbpub|{x["account"]}|{x["region"]}|{x["lb_arn"]}|{x.get("tg_arn") or ""}',
+                        "state": "on", "severity": "bad", "title": f'[{svc}] {label} — 인터넷 공개 로드밸런서가 DB 로 연결',
+                        "text": f'{x["account"]} · {x["region"]} · 리스너 {", ".join(x.get("listeners") or []) or "-"} · '
+                                f'DB {", ".join(sorted(set(dbt.values())))}'})
+    return out
+
+
+# ---------------------------------------------------------------- DB 로그 오류
+DB_LOG_WINDOWS = (15, 60, 180, 1440)   # 마지막 오류가 이 시간(분) 안에 있으면 알림
+
+
+def db_log_alerts(snap: dict, summary: dict, options: dict | None = None, now: datetime | None = None) -> list[dict]:
+    """DB 오류 로그 (엔진별 오류 필터 — 인벤토리 '오류' 링크와 같은 규칙).
+    summary: {DB 키: {count, more, last_ts(ms), last_msg, recent: [{ts, msg}]}} — 최근 24시간 조회 결과.
+    options.window: 마지막 오류가 이 시간(분) 안에 있을 때만 (기본 60분) — 오류가 멈추면 '해소'."""
+    try:
+        window = int((options or {}).get("window") or 60)
+    except (TypeError, ValueError):
+        window = 60
+    since_ms = ((now or datetime.now(timezone.utc)) - timedelta(minutes=window)).timestamp() * 1000
+    by_key = snap.get("db_by_key") or {d["key"]: d for d in snap.get("dbs") or []}
+    out = []
+    for key, s in (summary or {}).items():
+        d = by_key.get(key)
+        if not d or not s or not s.get("count") or (s.get("last_ts") or 0) < since_ms:
+            continue
+        cnt = f'{s["count"]:,}{"+" if s.get("more") else ""}'
+        recent = [x.get("msg") or "" for x in (s.get("recent") or [])[:5]]
+        out.append({
+            "key": f"dblog|{key}", "state": "on", "severity": "bad" if s.get("more") else "warn", "account": d["account"],
+            "title": f'[DB 로그] {d.get("label") or d["id"]} — 오류 로그 (24시간 {cnt}건)',
+            "text": f'{d["account"]} · {d["region"]} · {d["kind"]} · 최근 {window}분 안에 오류',
+            "detail": "\n".join(recent)[:1500], "path": db_path(key) + "#sec-logs",
+            "server": key, "server_label": d.get("label") or d["id"], "db_kind": d["kind"],
+        })
+    return out
+
+
 # ---------------------------------------------------------------- 조회 실패
 def _error_kind(msg: str) -> str:
     m = msg or ""
@@ -256,8 +396,9 @@ def collect_error_alerts(snap: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- 항목별 계산
 def for_topic(topic: str, snap: dict, settings: dict, changes: list[dict] | None = None, options: dict | None = None,
-              now: datetime | None = None) -> list[dict]:
-    """데이터 수집 항목 하나의 현재 알림. 변경 이력 항목은 changes(새 이력 행)에서."""
+              now: datetime | None = None, db_logs=None) -> list[dict]:
+    """데이터 수집 항목 하나의 현재 알림. 변경 이력 항목은 changes(새 이력 행)에서.
+    db_logs: () → DB 로그 오류 요약 (DB 로그 항목일 때만 부름 — 로그 조회 비용)."""
     if topic in HISTORY_TOPICS:
         return history_alerts(topic, changes or [], options)
     if topic == "replication":
@@ -269,4 +410,12 @@ def for_topic(topic: str, snap: dict, settings: dict, changes: list[dict] | None
         return recommendation_alerts(snap, settings, options)
     if topic == "collect_errors":
         return collect_error_alerts(snap)
+    if topic == "s3":
+        return s3_alerts(snap, options)
+    if topic == "lambda":
+        return lambda_alerts(snap, options)
+    if topic == "lb":
+        return lb_alerts(snap, options)
+    if topic == "db_logs":
+        return db_log_alerts(snap, db_logs() if db_logs else {}, options, now)
     return []
