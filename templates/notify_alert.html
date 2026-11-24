@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}{{ '알림 만들기' if is_new else '알림 고치기' }}{% endblock %}
+{% set SEV_TEXT = {'bad': '심각', 'warn': '주의', 'info': '정보'} %}
+{% macro metric_card(k) -%}{% set m = metrics_def[k] %}
+<label class="item-card"><input type="radio" name="item" value="metric:{{ k }}" {{ 'checked' if item == 'metric:' ~ k }}
+    data-unit="{{ m.unit }}" data-op="{{ m.op }}" data-default="{{ metric_defaults.get(k, 80) }}" data-name="{{ m.name }}">
+  <span><b>{{ m.name }}</b> <span class="muted">({{ m.unit }})</span>{% if m.note %}<br><span class="muted small">{{ m.note }}</span>{% endif %}</span></label>
+{%- endmacro %}
+{% macro topic_card(k) -%}{% set t = topics[k] %}
+<label class="item-card"><input type="radio" name="item" value="data:{{ k }}" {{ 'checked' if item == 'data:' ~ k }}
+    data-kinds="{{ '1' if t.kinds else '0' }}" data-name="{{ t.name }}">
+  <span class="ic">{{ t.icon }}</span><span><b>{{ t.name }}</b><br><span class="muted small">{{ t.desc }}</span></span></label>
+{%- endmacro %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('notify_settings') }}">알림 설정</a> › {{ '알림 만들기' if is_new else a.name }}</p>
+<h1>{{ '＋ 알림 만들기' if is_new else '알림 고치기' }}{% if not is_new %} <span class="muted small">{{ a.name }}</span>{% endif %}</h1>
+{% if errors %}<div class="notice bad small"><b>저장하지 않았습니다.</b><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% if not editable %}<div class="notice small">config.yaml 의 <code>notify.web_edit: false</code> — 이 화면에서는 보기만 할 수 있습니다.</div>{% endif %}
+
+<form method="post" action="{{ url_for('notify_settings_alert_save') }}" class="settings alert-form" id="alert-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id if not is_new else '' }}">
+  <fieldset {{ 'disabled' if not editable }}>
+
+  <h2 class="step"><span>1</span> 무엇을 알릴까요?</h2>
+  <div class="item-groups">
+    <div class="item-group">
+      <div class="group-head">CloudWatch 지표 <span class="muted small">임계값을 넘으면 알림 · 점검 주기마다 · 조회 비용 있음</span></div>
+      {% for k in metric_main %}{{ metric_card(k) }}{% endfor %}
+      <details><summary class="small">더 보기 (여유 메모리 · 연결 수 · 복제 지연)</summary>
+        {% for k in metric_more %}{{ metric_card(k) }}{% endfor %}</details>
+    </div>
+    <div class="item-group">
+      <div class="group-head">데이터 수집 항목 <span class="muted small">수집이 끝날 때마다 · 추가 비용 없음</span></div>
+      {% for k in data_main %}{{ topic_card(k) }}{% endfor %}
+      <details><summary class="small">더 보기 (DB 설정 변경 · 조회 실패)</summary>
+        {% for k in data_more %}{{ topic_card(k) }}{% endfor %}</details>
+    </div>
+  </div>
+
+  <h2 class="step"><span>2</span> 조건</h2>
+  <div class="cond" data-for="metric">
+    <table class="form-grid small">
+      <tr><th>기준</th><td>최근 <select name="minutes">{% for w in windows %}<option value="{{ w }}" {{ 'selected' if (a.minutes or 10)|int == w }}>{{ w }}분</option>{% endfor %}</select> 평균이
+        <input type="number" name="threshold" id="threshold" value="{{ a.threshold if a.threshold is defined }}" min="0" step="any" style="width:7em">
+        <span id="unit" class="muted">{{ metrics_def[a.metric].unit if a.metric in metrics_def else '' }}</span>
+        <select name="op" id="op"><option value=">=" {{ 'selected' if (a.op or '>=') == '>=' }}>이상</option><option value="<=" {{ 'selected' if a.op == '<=' }}>이하</option></select> 이면 알림</td></tr>
+      <tr><th>심각도</th><td><select name="severity">{% for k in ('warn', 'bad', 'info') %}<option value="{{ k }}" {{ 'selected' if (a.severity or 'warn') == k }}>{{ SEV_TEXT[k] }}</option>{% endfor %}</select>
+        <span class="muted">Slack 메시지의 색 · 순서</span></td></tr>
+      <tr><th>비용</th><td class="muted">{% if plan and plan.active %}이 알림을 포함하면 대상 DB {{ plan.dbs }}개 · 1회 조회 지표 {{ plan.queries }}개 ·
+        {{ n.metric_interval }}분마다 점검 시 <b>월 약 ${{ '%.2f'|format(plan.monthly_usd) }}</b> (같은 DB · 지표는 알림이 여러 개여도 한 번만 조회){% else %}
+        켜진 지표 알림만큼 CloudWatch GetMetricData 비용이 듭니다 (1,000개당 $0.01, 점검 주기는 공통 설정).{% endif %}</td></tr>
+    </table>
+  </div>
+  {% for k, t in topics.items() %}
+  <div class="cond" data-for="data:{{ k }}">
+    <p class="muted small">{{ t.desc }}</p>
+    {% if t.options %}<table class="form-grid small">
+      {% for name, opt in t.options.items() %}{% set label, choices, default = opt %}
+      {% set cur = (a.options or {}).get(name) if a.topic == k else default %}
+      <tr><th>{{ label }}</th><td>{% for v, txt in choices %}<label class="opt"><input type="checkbox" name="opt_{{ name }}" value="{{ v }}" {{ 'checked' if v in (cur or []) }}> {{ txt }}</label> {% endfor %}</td></tr>
+      {% endfor %}
+    </table>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="cond" data-for="data">
+    <table class="form-grid small">
+      <tr><th>심각도</th><td><select name="min_severity">{% for k, t in severities.items() %}<option value="{{ k }}" {{ 'selected' if (a.min_severity or 'info') == k }}>{{ t }}</option>{% endfor %}</select>
+        <span class="muted">예: 권장사항을 '심각만' 으로 하면 퍼블릭 · 미암호화 같은 높음 항목만</span></td></tr>
+    </table>
+  </div>
+  <p class="cond muted small" data-for="none">위에서 알릴 항목을 고르세요.</p>
+
+  <h2 class="step"><span>3</span> 대상</h2>
+  <table class="form-grid small">
+    <tr><th>계정</th><td><input name="accounts" value="{{ (a.accounts or ['*'])|join(', ') }}" size="30" list="acct-list" title="쉼표로 구분, * 와일드카드 (예: prod-*, ali-*)">
+      <span class="muted">* = 전체 · 쉼표로 여러 개 · 와일드카드 (예: prod-*, ali-*)</span></td></tr>
+    <tr class="kinds" data-for="metric"><th>대상 유형</th><td>{% for k in metric_kinds %}<label class="opt"><input type="checkbox" name="kind_{{ k }}" value="1" {{ 'checked' if not a.kinds or k in a.kinds }}> {{ k }}</label> {% endfor %}
+      <br><span class="muted">메모리 사용률은 인스턴스 사양(메모리)을 알 때만, 디스크 사용률은 RDS 인스턴스(할당 스토리지)만 계산</span></td></tr>
+    <tr class="kinds" data-for="data-kinds"><th>대상 유형</th><td>{% for k in db_kinds %}<label class="opt"><input type="checkbox" name="kind_{{ k }}" value="1" {{ 'checked' if not a.kinds or k in a.kinds }}> {{ k }}</label> {% endfor %}
+      <br><span class="muted">DB 와 연결된 항목만 거름 (DB 와 연결되지 않은 이벤트 · 권장사항은 계정만 봄)</span></td></tr>
+  </table>
+  <datalist id="acct-list">{% for x in accounts %}<option value="{{ x }}">{% endfor %}<option value="*"></datalist>
+
+  <h2 class="step"><span>4</span> 받는 곳</h2>
+  {% if routes %}
+  <div class="dests">{% for r in routes %}<label class="opt dest"><input type="checkbox" name="dest" value="{{ r.name }}" {{ 'checked' if r.name in (a.destinations or []) }}>
+    <b>{{ r.name }}</b>{% if r.channel %} <span class="muted">{{ r.channel }}</span>{% endif %}{% if r.enabled is defined and not r.enabled %} <span class="muted">(일시 중지)</span>{% endif %}</label>{% endfor %}</div>
+  {% else %}
+  <div class="notice small">아직 Slack 대상이 없습니다. 알림은 저장되지만 보내지 않습니다 — <a href="{{ url_for('notify_settings') }}#dest">알림 설정 › Slack 대상</a> 에서 웹훅 환경변수를 추가한 뒤 이 알림의 받는 곳으로 고르세요.</div>
+  {% endif %}
+
+  <h2 class="step"><span>5</span> 이름 · 반복 · 해소 · 조용한 시간</h2>
+  <table class="form-grid small">
+    <tr><th>이름</th><td><input name="name" id="alert-name" value="{{ a.name or '' }}" size="34" maxlength="60" placeholder="비우면 자동 (예: CPU 사용률 80% 이상)">
+      <label><input type="checkbox" name="enabled" value="1" {{ 'checked' if a.enabled is not defined or a.enabled }}> 사용</label></td></tr>
+    <tr><th>반복 주기</th><td><select name="p_repeat"><option value="">공통 따름 ({{ repeat_label(n.repeat_hours) }})</option>{% for v, t in repeat_choices %}<option value="{{ v }}" {{ 'selected' if a.repeat_hours is defined and (a.repeat_hours|float) == (v|float) }}>{{ t }}</option>{% endfor %}</select>
+      <span class="muted">같은 문제가 계속될 때 다시 알리는 간격</span></td></tr>
+    <tr><th>해소 알림</th><td><select name="p_resolved"><option value="">공통 따름 ({{ '보냄' if n.resolved else '안 보냄' }})</option>
+      <option value="1" {{ 'selected' if a.resolved is defined and a.resolved }}>보냄</option>
+      <option value="0" {{ 'selected' if a.resolved is defined and not a.resolved }}>안 보냄</option></select></td></tr>
+    <tr><th>조용한 시간</th><td><select name="p_quiet" id="qmode">
+        <option value="inherit" {{ 'selected' if qmode == 'inherit' }}>공통 따름 ({{ n.quiet_hours or '없음' }})</option>
+        <option value="none" {{ 'selected' if qmode == 'none' }}>항상 보냄 (조용한 시간 없음)</option>
+        <option value="custom" {{ 'selected' if qmode == 'custom' }}>직접 지정</option></select>
+      <span id="qtimes"><input type="time" name="p_qs" value="{{ q_start if qmode == 'custom' }}"> ~ <input type="time" name="p_qe" value="{{ q_end if qmode == 'custom' }}"></span></td></tr>
+  </table>
+
+  <p><button class="btn">{{ '알림 만들기' if is_new else '저장' }}</button> <a class="btn ghost" href="{{ url_for('notify_settings') }}#alerts">취소</a></p>
+  </fieldset>
+</form>
+
+<script>
+(function () {
+  var form = document.getElementById('alert-form');
+  if (!form) return;
+  var isNew = {{ 'true' if is_new else 'false' }};
+  var thr = document.getElementById('threshold'), unit = document.getElementById('unit'), op = document.getElementById('op');
+  var nameIn = document.getElementById('alert-name');
+  var touched = !isNew;
+  if (thr) thr.addEventListener('input', function () { touched = true; });
+  function show(el, on) {
+    el.hidden = !on;
+    el.querySelectorAll('input, select').forEach(function (i) { i.disabled = !on; });  // 숨긴 칸은 보내지 않음
+  }
+  function update(fromClick) {
+    var r = form.querySelector('input[name=item]:checked');
+    var v = r ? r.value : '', src = v.split(':')[0];
+    form.querySelectorAll('.cond').forEach(function (el) {
+      var f = el.getAttribute('data-for');
+      show(el, f === v || f === src || (f === 'none' && !v));
+    });
+    form.querySelectorAll('.kinds').forEach(function (el) {
+      var f = el.getAttribute('data-for');
+      show(el, (f === 'metric' && src === 'metric') || (f === 'data-kinds' && src === 'data' && r.getAttribute('data-kinds') === '1'));
+    });
+    if (src === 'metric') {
+      unit.textContent = r.getAttribute('data-unit');
+      if (fromClick && !touched) { thr.value = r.getAttribute('data-default'); op.value = r.getAttribute('data-op'); }
+    }
+    if (nameIn && r) nameIn.placeholder = '비우면 자동 (예: ' + r.getAttribute('data-name') + (src === 'metric' ? ' ' + thr.value + unit.textContent + ' ' + (op.value === '>=' ? '이상' : '이하') : '') + ')';
+  }
+  form.querySelectorAll('input[name=item]').forEach(function (r) { r.addEventListener('change', function () { update(true); }); });
+  [thr, op].forEach(function (x) { if (x) x.addEventListener('change', function () { update(false); }); });
+  var qm = document.getElementById('qmode'), qt = document.getElementById('qtimes');
+  function q() { qt.style.visibility = qm.value === 'custom' ? 'visible' : 'hidden'; }
+  qm.addEventListener('change', q); q();
+  var sel = form.querySelector('input[name=item]:checked');
+  if (sel) { var d = sel.closest('details'); if (d) d.open = true; }
+  update(false);
+})();
+</script>
+{% endblock %}

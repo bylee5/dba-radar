@@ -61,7 +61,7 @@ def dashboard():
                         key=lambda f: (f["runtime_status"] != "deprecated", f["account"], f["name"]))
     fn_errors = sorted([f for f in fns if f.get("errors")], key=lambda f: -(f["errors"] or 0))
     alert_rows = []
-    if core.NOTIFIER is not None and core.NOTIFIER.all_routes:
+    if core.NOTIFIER is not None and core.NOTIFIER.alerts:
         try:  # 알림 상태 (알림 설정이 있을 때만)
             alert_rows = core.NOTIFIER.status(svc().snapshot(), svc().history)
         except Exception:  # noqa: BLE001

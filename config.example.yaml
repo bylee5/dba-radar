@@ -118,34 +118,37 @@ network:                        # 접속 검사 (검사 위치 → 각 DB)
     #   region: cn-hangzhou
     #   instance_id: i-bp1xxxxxxxxxxxx
 
-# notify:                       # Slack 알림 (없으면 보내지 않음)
+# notify:                       # Slack 알림 — 사이트 [⚙ 알림 설정] 에서 [＋ 알림 만들기] 로 만드는 것을 권장 (화면 설정이 우선)
 #   base_url: https://dbaradar.example.com   # 메시지 속 링크용 이 사이트 주소
-#   repeat_hours: 24              # 계속되는 문제는 24시간마다 다시 알림 (0: 다시 안 보냄)
-#   resolved: true                # 문제가 사라지면 '해소' 를 한 번 알림
-#   quiet_hours: "23:00-08:00"    # (선택) 이 시간에는 보내지 않고, 끝난 뒤 첫 수집 때 모아서
+#   repeat_hours: 24              # 공통: 계속되는 문제는 24시간마다 다시 알림 (0: 다시 안 보냄)
+#   resolved: true                # 공통: 문제가 사라지면 '해소' 를 한 번 알림
+#   quiet_hours: "23:00-08:00"    # 공통 (선택): 이 시간에는 보내지 않고, 끝난 뒤 첫 판정 때 모아서
 #   max_items: 20                 # 메시지 하나에 넣을 최대 건수 (나머지는 '외 N건')
-#   metric_interval_minutes: 10   # 지표 임계값 점검 주기 (분, CloudWatch 비용은 주기에 비례)
-#   event_policies:               # 알림별 정책 (생략한 항목은 공통 값) — 화면 '알림별 상태 · 정책' 에서도 설정
-#     replication: {repeat_hours: 1, quiet_hours: ""}     # 데이터 복제: 1시간 반복 · 조용한 시간 없이 항상 보냄
-#     checks: {repeat_hours: 168, resolved: false}         # 권장사항 점검: 1주일 반복 · 해소 안 보냄
+#   metric_interval_minutes: 10   # 지표 점검 주기 (분, CloudWatch 비용은 주기에 비례)
 #   metric_logs: {enabled: true, lines: 5, mask: true}   # 지표 알림에 그 시간대 오류 로그 · 슬로 쿼리 첨부 (mask: 쿼리 값 가리기)
-#   rules:                        # 지표 임계값 규칙 (생략하면 기본 규칙 — 모두 꺼짐, 화면에서 필요한 것만 켬)
-#     - {id: cpu80, name: "CPU 80% 이상", metric: cpu, op: ">=", threshold: 80, minutes: 10, severity: warn, enabled: true}
-#     - {id: disk90, name: "디스크 90%", metric: disk_used, op: ">=", threshold: 90, minutes: 10, kinds: [RDS], severity: bad}
-#     # metric: cpu | mem_used | mem_free | disk_used | iops | net | conn | replica_lag
 #   # web_edit: false             # 사이트 [알림 설정] 화면에서 바꾸지 못하게 (보기만)
-#   slack:
-#     - name: dba                 # 경로 이름 (반복 방지 기록: data/notify-dba.json)
+#   slack:                        # 받는 곳 (Slack 대상)
+#     - name: dba                 # 이름 (반복 방지 기록: data/notify-dba.json)
 #       webhook_env: SLACK_WEBHOOK_URL       # 웹훅 주소가 든 환경변수 이름 — 주소는 여기 적지 않음
 #       channel: "#dba-alert"     # (선택) 예전 방식 웹훅만 — Slack 앱 웹훅은 만든 채널로 고정
-#       events: [changes, replication, checks, collect_errors, metrics]
-#       min_severity: warn        # info | warn | bad
-#       accounts: ["*"]           # 계정 이름 패턴 (예: ["prod-*"])
-#     # - name: prod-oncall       # 운영 계정의 심각한 것만 다른 채널로
-#     #   webhook_env: SLACK_WEBHOOK_ONCALL
-#     #   events: [replication, collect_errors]
-#     #   min_severity: bad
-#     #   accounts: ["prod*"]
+#     - name: oncall
+#       webhook_env: SLACK_WEBHOOK_ONCALL
+#   alerts:                       # 알림 — 항목 · 조건 · 대상 · 받는 곳 · (선택) repeat_hours / resolved / quiet_hours
+#     - {id: repl, name: "복제 오류", source: data, topic: replication, destinations: [dba, oncall],
+#        repeat_hours: 1, quiet_hours: ""}            # 1시간 반복 · 조용한 시간 없이 항상 보냄
+#     - {id: inv, name: "서버 추가 · 삭제", source: data, topic: inventory, options: {changes: [created, deleted]},
+#        destinations: [dba]}
+#     - {id: dns, name: "내부 도메인 변경", source: data, topic: domain, destinations: [dba]}
+#     - {id: evt, name: "장애 이벤트", source: data, topic: events, options: {categories: [failure, failover, low storage]},
+#        destinations: [dba]}
+#     - {id: recs, name: "권장사항 (심각)", source: data, topic: recommendations, options: {sources: [aws, checks]},
+#        min_severity: bad, destinations: [dba], repeat_hours: 168, resolved: false}
+#     - {id: cpu80, name: "CPU 80% 이상", source: metric, metric: cpu, op: ">=", threshold: 80, minutes: 10,
+#        severity: warn, kinds: [RDS, Aurora], accounts: ["prod-*"], destinations: [dba]}
+#     - {id: disk90, name: "디스크 90%", source: metric, metric: disk_used, op: ">=", threshold: 90, minutes: 10,
+#        severity: bad, destinations: [dba, oncall]}
+#     # topic: replication | domain | inventory | events | recommendations | db_config | collect_errors
+#     # metric: cpu | disk_used | mem_used | iops | net | mem_free | conn | replica_lag
 
 vmware:                         # 사내 VMware vCenter 의 DB 서버 VM (없으면 이 항목 삭제)
   - name: vcenter               # 화면에서 '계정' 자리에 표시할 이름 (리전 자리는 on-prem)

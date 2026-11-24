@@ -118,6 +118,26 @@ class DedupStore:
         return sorted(({"key": k, **v} for k, v in self.data.get("mutes", {}).items() if self._active(v.get("until"), now)),
                       key=lambda m: m.get("at", 0), reverse=True)
 
+    def prune(self, valid_events: set) -> bool:
+        """이 받는 곳에서 더는 보내지 않는 알림(지웠거나 받는 곳에서 뺀 알림)의 기록 · 시작 기준점 정리.
+        다시 넣으면 처음처럼 지금 있는 문제를 기준점으로 기록하고 시작한다. 반환: 바뀐 것이 있는지."""
+        with self._lock:
+            seen = self.data.setdefault("alerts", {})
+            drop = [k for k, v in seen.items() if v.get("event") not in valid_events]
+            for k in drop:
+                seen.pop(k)
+            meta = self.data.setdefault("meta", {})
+            scopes = meta.get("scopes") or []
+            keep = [s for s in scopes if s.partition(":")[2] in valid_events and s.startswith("alert:")]
+            cursors = [k for k in meta if k.startswith("chg:") and k[4:] not in valid_events]
+            for k in cursors:
+                meta.pop(k)
+            changed = bool(drop or cursors or keep != scopes)
+            meta["scopes"] = keep
+            if changed:
+                self.save()
+            return changed
+
     # ------------------------------------------------------------------ 판정
     def scope_ready(self, scope: str) -> bool:
         return scope in (self.meta("scopes") or [])

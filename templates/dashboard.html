@@ -60,7 +60,7 @@
   {% if alert_rows %}
   {% set a_bad = alert_rows|selectattr('state', 'equalto', 'problem')|list %}
   {% set a_ok = alert_rows|selectattr('state', 'equalto', 'ok')|list %}
-  <a class="card" href="{{ url_for('notify_settings') }}#status" title="{% for r in a_bad %}{{ r.name }}: 문제 {{ r.count }}건&#10;{% endfor %}">
+  <a class="card" href="{{ url_for('notify_settings') }}#alerts" title="{% for r in a_bad %}{{ r.name }}: 문제 {{ r.count }}건&#10;{% endfor %}">
     <div class="card-label">알림 상태</div>
     <div class="card-num {{ 'bad-text' if a_bad }}">{{ '문제 ' ~ a_bad|length if a_bad else '정상' }}</div>
     <div class="muted small">정상 {{ a_ok|length }} · 문제 {{ a_bad|length }} · 꺼짐/점검 전 {{ alert_rows|length - a_ok|length - a_bad|length

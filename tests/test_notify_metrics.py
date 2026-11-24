@@ -6,11 +6,9 @@ import time
 import unittest
 from datetime import datetime, timezone
 
-from werkzeug.datastructures import MultiDict
-
 from tests import ROOT  # noqa: F401
-from tests.helpers import db, snap
-from dbaradar.notify import Notifier, config, metrics, slack
+from tests.helpers import db, metric_alert, notify_conf, snap
+from dbaradar.notify import Notifier, metrics, slack
 from dbaradar.notify.dedup import FOREVER, DedupStore
 
 HOUR = 3600
@@ -168,54 +166,15 @@ class SlackDetailTest(unittest.TestCase):
         self.assertNotIn("channel", slack.build_message("R", [a], [], ""))
 
 
-# ---------------------------------------------------------------- 입력 검증
-def form(**kw):
-    base = {"base_url": "", "repeat_hours": "0.25", "resolved": "1", "max_items": "20", "metric_interval_minutes": "5",
-            "r0_name": "dba", "r0_webhook_env": "SLACK_DBA", "r0_channel": "#dba-alert", "r0_ev_metrics": "1",
-            "r0_min_severity": "warn", "r0_accounts": "*", "r0_enabled": "1",
-            "r1_name": "oncall", "r1_webhook_env": "SLACK_ONCALL", "r1_ev_replication": "1", "r1_min_severity": "bad",
-            "r1_accounts": "prod*", "r1_enabled": "1",
-            "m0_id": "cpu80", "m0_name": "CPU 80", "m0_metric": "cpu", "m0_op": ">=", "m0_threshold": "80", "m0_minutes": "10",
-            "m0_kind_RDS": "1", "m0_severity": "warn", "m0_accounts": "*", "m0_enabled": "1",
-            "m1_id": "", "m1_name": "", "m1_metric": "cpu", "m1_threshold": ""}                    # 빈 새 규칙 줄은 무시
-    base.update(kw)
-    return MultiDict({k: v for k, v in base.items() if v is not None})
-
-
-class FormTest(unittest.TestCase):
-    def test_valid(self):
-        conf, errors = config.from_form(form())
-        self.assertEqual(errors, [])
-        self.assertEqual((conf["repeat_hours"], conf["metric_interval_minutes"]), (0.25, 5))
-        self.assertEqual([r["name"] for r in conf["slack"]], ["dba", "oncall"])               # 웹훅 · 채널 여러 개
-        self.assertEqual(conf["slack"][0]["channel"], "#dba-alert")
-        self.assertEqual(conf["rules"], [{"id": "cpu80", "name": "CPU 80", "metric": "cpu", "op": ">=", "threshold": 80.0,
-                                          "minutes": 10, "kinds": ["RDS"], "accounts": ["*"], "severity": "warn",
-                                          "enabled": True}])
-
-    def test_errors(self):
-        for kw in ({"repeat_hours": "5"}, {"metric_interval_minutes": "7"}, {"m0_threshold": "120"},
-                   {"m0_threshold": "x"}, {"m0_metric": "nope"}, {"m0_minutes": "3"}, {"r0_channel": "#한글"}):
-            with self.subTest(kw=kw):
-                _, errors = config.from_form(form(**kw))
-                self.assertTrue(errors, kw)
-
-    def test_new_rule_and_delete(self):
-        conf, _ = config.from_form(form(m1_name="디스크 85", m1_metric="disk_used", m1_threshold="85", m1_enabled="1",
-                                        m1_kind_RDS="1", m0_delete="1"))
-        self.assertEqual([(r["metric"], r["threshold"]) for r in conf["rules"]], [("disk_used", 85.0)])
-        self.assertTrue(conf["rules"][0]["id"])
-
-
 # ---------------------------------------------------------------- 지표 판정 전체 흐름
 class RunMetricsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.sent = []
         self.now = [1_000_000.0]
-        cfg = {"notify": {"repeat_hours": 1, "metric_interval_minutes": 5, "rules": RULES[:1],
-                          "slack": [{"name": "dba", "webhook_env": "X", "channel": "#dba", "events": ["metrics"]}]}}
-        self.n = Notifier(cfg, self.tmp.name, sender=lambda u, p: self.sent.append(p), clock=lambda: self.now[0])
+        conf = notify_conf(metric_alert("cpu", 80, aid="cpu80", name="CPU 80% 이상"), repeat_hours=1, metric_interval_minutes=5)
+        conf["slack"][0]["channel"] = "#dba"
+        self.n = Notifier({"notify": conf}, self.tmp.name, sender=lambda u, p: self.sent.append(p), clock=lambda: self.now[0])
         self.cw = FakeCW({("CPUUtilization", "a"): 50})
 
     def tearDown(self):
@@ -230,13 +189,14 @@ class RunMetricsTest(unittest.TestCase):
     def test_baseline_breach_repeat_resolve(self):
         self.assertTrue(self.n.metrics_enabled)
         self.assertEqual(self.run_at(0, 50)["baseline"], 0)
-        self.assertIn("지표 임계값 알림을 시작합니다", self.sent[-1]["text"])
+        self.assertIn("알림을 시작합니다: 'CPU 80% 이상' (지금 해당 0건)", self.sent[-1]["text"])
         self.assertEqual(self.sent[-1]["channel"], "#dba")
         self.assertEqual(self.run_at(0.1, 95)["sent"], 1)                                 # 새로 넘음
         self.assertIn("CPU 80% 이상", self.sent[-1]["text"])
         self.assertEqual(self.run_at(0.5, 96)["sent"], 0)                                 # 계속 · 반복 주기 전
         self.assertEqual(self.run_at(1.2, 97)["sent"], 1)                                 # 반복 주기(1시간) 지남
         self.assertEqual(self.run_at(1.3, 30)["resolved"], 1)                             # 내려감 → 해소
+        self.assertEqual(self.n.status(snap([rds("a")]))[0]["state"], "ok")
 
     def test_route_mute_skips(self):
         self.run_at(0, 50)
@@ -244,14 +204,30 @@ class RunMetricsTest(unittest.TestCase):
         self.assertEqual(self.run_at(0.1, 95)["skipped"], "muted")
         self.assertEqual(self.run_at(2, 95)["sent"], 1)                                   # 음소거 끝 → 알림
 
-    def test_disabled_without_metric_route(self):
-        self.n.reconfigure({**self.n.conf, "slack": [{"name": "dba", "webhook_env": "X", "events": ["replication"]}]})
+    def test_two_alerts_same_metric_are_separate(self):
+        """같은 지표로 알림을 두 개 (80% 주의 · 95% 심각) 만들면 따로 판정 · 조회는 한 번."""
+        self.n.reconfigure(notify_conf(metric_alert("cpu", 80, aid="cpu80"), metric_alert("cpu", 95, aid="cpu95", severity="bad")))
+        self.run_at(0, 50)
+        calls = len(self.cw.calls)
+        self.run_at(0.1, 97)
+        self.assertEqual(len(self.cw.calls) - calls, 1)
+        self.assertEqual({x["event"] for x in self.n.metric_status["alerts"]}, {"cpu80", "cpu95"})
+
+    def test_disabled_without_destination(self):
+        self.n.reconfigure(notify_conf(metric_alert("cpu", 80, dest=())))
         self.assertFalse(self.n.metrics_enabled)
         self.assertEqual(self.n.run_metrics(snap([rds("a")]), lambda n: FakeAcct(self.cw)), [])
         self.assertIn("없음", self.n.metric_status["skipped"])
 
+    def test_cost_plan_counts_only_active(self):
+        self.n.reconfigure(notify_conf(metric_alert("cpu", 80), metric_alert("iops", 3000, enabled=False)))
+        plan = self.n.metric_plan([rds("a"), rds("b")])
+        self.assertEqual((plan["dbs"], plan["queries"]), (2, 2))                          # 꺼진 IOPS 알림은 비용 없음
+        plan = self.n.metric_plan([rds("a"), rds("b")], [metric_alert("iops", 3000)])     # 편집 화면: 저장 전 알림 포함
+        self.assertEqual(plan["queries"], 6)
 
-# ---------------------------------------------------------------- 화면 (음소거 · 지금 점검)
+
+# ---------------------------------------------------------------- 화면 (음소거 · 지표 점검)
 class PageMuteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -266,6 +242,7 @@ class PageMuteTest(unittest.TestCase):
             time.sleep(0.5)
         from dbaradar.web import core
         cls.core = core
+        core.NOTIFIER.reconfigure(notify_conf(metric_alert("cpu", 80, aid="cpu80"), env="SLACK_DBA"))
 
     @classmethod
     def tearDownClass(cls):
@@ -278,18 +255,17 @@ class PageMuteTest(unittest.TestCase):
 
     def test_page_sections(self):
         body = self.client.get("/settings/notify").get_data(as_text=True)
-        for t in ("지표 임계값 규칙", "점검 주기", "예상 비용", "경로별 상태 · 음소거", "1주일", "무기한"):
+        for t in ("지표 점검", "예상 비용", "Slack 대상", "공통 설정", "1주일", "무기한", "지표 점검 주기"):
             self.assertIn(t, body)
 
     def test_mute_unmute_and_route_mute(self):
-        self.client.post("/settings/notify", data=dict(form(), csrf=self.csrf()))
-        r = self.client.post("/settings/notify/mute", data={"csrf": self.csrf(), "route": "dba", "key": "dms|x",
-                                                            "title": "DMS x", "hours": "168"}, follow_redirects=True)
+        r = self.client.post("/settings/notify/mute", data={"csrf": self.csrf(), "route": "dba", "key": "cpu80|met|x",
+                                                            "title": "CPU x", "hours": "168"}, follow_redirects=True)
         self.assertIn("1주일 동안 음소거", r.get_data(as_text=True))
-        self.assertTrue(self.core.NOTIFIER.route("dba").store.muted("dms|x"))
-        self.assertIn("DMS x", self.client.get("/settings/notify").get_data(as_text=True))
-        self.client.post("/settings/notify/unmute", data={"csrf": self.csrf(), "route": "dba", "key": "dms|x"})
-        self.assertFalse(self.core.NOTIFIER.route("dba").store.muted("dms|x"))
+        self.assertTrue(self.core.NOTIFIER.route("dba").store.muted("cpu80|met|x"))
+        self.assertIn("CPU x", self.client.get("/settings/notify").get_data(as_text=True))
+        self.client.post("/settings/notify/unmute", data={"csrf": self.csrf(), "route": "dba", "key": "cpu80|met|x"})
+        self.assertFalse(self.core.NOTIFIER.route("dba").store.muted("cpu80|met|x"))
         r = self.client.post("/settings/notify/mute-route", data={"csrf": self.csrf(), "route": "dba", "hours": "forever"},
                              follow_redirects=True)
         self.assertIn("무기한", r.get_data(as_text=True))

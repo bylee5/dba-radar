@@ -154,7 +154,7 @@ def cloud_of(row):
 @app.template_global()
 def qs(**overrides):
     """현재 쿼리스트링에 값을 덮어써서 반환 (계정/리전 필터 유지용)."""
-    args = {k: request.args.getlist(k) for k in request.args}
+    args = {k: request.args.getlist(k) for k in request.args if k != "ok"}  # ok: 한 번 보여 주는 안내 문구 (링크로 넘기지 않음)
     for k, v in overrides.items():
         if v is None:
             args.pop(k, None)

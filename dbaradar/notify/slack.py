@@ -35,7 +35,7 @@ def build_message(site: str, alerts: list[dict], resolved: list[dict], base_url:
     items = sorted(alerts, key=lambda a: (order.get(a["severity"], 9), a["event"], a["title"]))
     lines = []
     for a in items[:max_items]:
-        tag = WHY.get(a.get("why", ""), "")
+        tag = " · ".join(x for x in (WHY.get(a.get("why", ""), ""), a.get("alert_name") or "") if x)  # 상태 · 알림 이름
         detail = "".join(f"\n> {_esc(x)}" for x in (a.get("detail") or "").splitlines()[:30] if x.strip())
         lines.append(f'{ICON.get(a["severity"], "•")} *{_link(base_url, a.get("path", "/"), a["title"])}*'
                      + (f"  _({tag})_" if tag else "") + (f'\n      {_esc(a["text"])}' if a.get("text") else "") + detail)

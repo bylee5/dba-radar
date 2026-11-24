@@ -21,3 +21,19 @@ def snap(dbs, **kw):
            "errors": [], "scopes": []}
     out.update(kw)
     return out
+
+
+# ---------------------------------------------------------------- 알림 설정 (사용자가 만든 알림)
+def data_alert(topic, aid=None, dest=("dba",), **kw):
+    return {"id": aid or topic, "name": kw.pop("name", topic), "enabled": kw.pop("enabled", True), "source": "data",
+            "topic": topic, "destinations": list(dest), **kw}
+
+
+def metric_alert(metric, threshold, aid=None, dest=("dba",), **kw):
+    return {"id": aid or f"{metric}{threshold}", "name": kw.pop("name", f"{metric} {threshold}"),
+            "enabled": kw.pop("enabled", True), "source": "metric", "metric": metric, "op": kw.pop("op", ">="),
+            "threshold": threshold, "minutes": kw.pop("minutes", 10), "destinations": list(dest), **kw}
+
+
+def notify_conf(*alerts, routes=("dba",), env="TEST_HOOK", **kw):
+    return {"slack": [{"name": r, "webhook_env": env} for r in routes], "alerts": list(alerts), **kw}
