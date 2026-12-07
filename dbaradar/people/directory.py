@@ -1,0 +1,280 @@
+"""사람 찾기: Slack 프로필로 사람 목록을 만들고, 주기적으로 받아서 입사 · 퇴사를 가려낸다.
+
+  기본 정보(이름 · 메일 · LDAP · 전화 · 자리 · 상태)  refresh_minutes 마다 전체 목록 (users.list)
+  사용자 정의 필드(LDAP · 자리 …)                       fields_hours 마다 사람별 프로필 (users.profile.get)
+  지금 상태 · 접속 여부                                  상세 화면을 열 때 그때그때 (2분 캐시)
+
+입사 · 퇴사는 전날(지난 조회) 목록과 비교한다 — 처음 조회한 목록은 기준점이라 '신규'로 보지 않는다.
+  신규 입사   지난 목록에 없던 사람이 새로 나타남
+  퇴사(추정)  Slack 계정이 비활성화되거나 목록에서 사라짐 (HR API 를 붙이면 HR 재직 상태를 우선)
+
+나중에 HR API 를 붙일 때는 메일 주소로 같은 사람을 묶고, 두 곳 값이 다르면 HR 값을 우선한다.
+저장: data/people.json (개인정보 — data/ 는 git 에서 제외)
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+
+from .slack import SlackApiError, SlackClient, custom_fields, normalize, status_of
+
+VACATION = {"emojis": [":palm_tree:", ":beach_with_umbrella:", ":desert_island:", ":airplane:", ":face_with_thermometer:"],
+            "keywords": ["휴가", "연차", "반차", "병가", "vacation", "out of office", "ooo", "pto", "off"]}
+MEETING = {"emojis": [":spiral_calendar_pad:", ":calendar:", ":date:", ":busts_in_silhouette:"],
+           "keywords": ["회의", "미팅", "meeting", "in a meeting", "on a call", "통화"]}
+FILTERS = [("", "재직"), ("new", "신규 입사"), ("left", "퇴사(추정)"), ("vacation", "휴가"), ("meeting", "회의"),
+           ("guest", "게스트"), ("all", "전체")]
+KEEP_CHANGES_DAYS = 180
+LIVE_TTL = 120
+
+
+def _match(text: str, emoji: str, rule: dict) -> bool:
+    t = (text or "").lower()
+    if emoji and emoji in rule.get("emojis", []):
+        return True
+    for k in rule.get("keywords", []):
+        k = str(k).lower()
+        # 영어 짧은 낱말(ooo · off · pto)은 통째로 같을 때만, 한글 · 긴 낱말은 부분 일치 (예: '연차 사용 중')
+        if k and (t == k or ((len(k) > 3 or _hangul(k)) and k in t)):
+            return True
+    return False
+
+
+def _hangul(k: str) -> bool:
+    return any("가" <= c <= "힣" for c in k)
+
+
+class Directory:
+    def __init__(self, cfg: dict, data_dir: str, client_factory=None, clock=time.time, sleep=time.sleep):
+        conf = (cfg or {}).get("people") or {}
+        self.conf = conf
+        self.enabled = bool(conf)
+        sc = conf.get("slack") or {}
+        self.token_env = sc.get("token_env") or "SLACK_BOT_TOKEN"
+        self.field_map = {k: v for k, v in (sc.get("fields") or {}).items() if v}
+        self.ldap_from_email = bool(sc.get("ldap_from_email"))
+        self.refresh_minutes = max(5, int(conf.get("refresh_minutes") or 60))
+        self.fields_hours = max(1, int(conf.get("fields_hours") or 24))
+        self.new_days = max(1, int(conf.get("new_days") or 30))
+        self.vacation = {**VACATION, **(conf.get("vacation") or {})}
+        self.meeting = {**MEETING, **(conf.get("meeting") or {})}
+        self.path = os.path.join(data_dir, "people.json")
+        self.client_factory = client_factory or (lambda token: SlackClient(token, sleep=sleep))
+        self.clock, self.sleep = clock, sleep
+        self.lock = threading.Lock()
+        self.error = ""
+        self.warnings: list[str] = []
+        self.syncing = False
+        self._live: dict = {}
+        self.state = self._load()
+
+    # ------------------------------------------------------------------ 저장
+    def _load(self) -> dict:
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = {}
+        return {"synced_at": 0, "fields_at": 0, "people": {}, "changes": [], **st}
+
+    def _save(self) -> None:
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.state, f, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    @property
+    def token(self) -> str:
+        return os.environ.get(self.token_env, "")
+
+    # ------------------------------------------------------------------ 조회 · 비교
+    def sync(self) -> dict:
+        """Slack 전체 목록을 받아 저장하고 입사 · 퇴사를 기록. 반환: {joined, left, reactivated, total}."""
+        with self.lock:
+            self.syncing = True
+            try:
+                out = self._sync()
+                self.error = ""
+                return out
+            except SlackApiError as e:
+                self.error = str(e)
+                raise
+            finally:
+                self.syncing = False
+
+    def _sync(self) -> dict:
+        now = self.clock()
+        client = self.client_factory(self.token)
+        members = client.users()
+        prev = self.state["people"]
+        baseline = bool(self.state["synced_at"])
+        warnings = []
+        refresh_fields = self.field_map and now - self.state.get("fields_at", 0) >= self.fields_hours * 3600
+        labels = {}
+        if refresh_fields:
+            try:
+                labels = client.field_labels()
+                missing = [lbl for lbl in self.field_map.values()
+                           if str(lbl).strip().lower() not in {(v or "").strip().lower() for v in labels.values()}]
+                if missing:
+                    warnings.append("Slack 프로필에 없는 사용자 정의 필드: " + ", ".join(missing))
+            except SlackApiError as e:
+                warnings.append(f"사용자 정의 필드를 읽지 못했습니다 — {e}")
+                refresh_fields = False
+
+        people, changes = {}, []
+        seen = set()
+        for m in members:
+            p = normalize(m)
+            if p["bot"] or not p["slack_id"]:
+                continue
+            sid = p["slack_id"]
+            seen.add(sid)
+            old = prev.get(sid) or {}
+            p["fields"] = old.get("fields") or {}
+            if refresh_fields and not p["deleted"]:
+                try:
+                    p["fields"] = custom_fields(client.profile(sid), labels, self.field_map)
+                except SlackApiError as e:
+                    if e.code in ("missing_scope", "invalid_auth", "token_revoked"):
+                        warnings.append(f"사용자 정의 필드를 읽지 못했습니다 — {e}")
+                        refresh_fields = False
+            p["first_seen"] = old.get("first_seen") if old else (now if baseline else None)
+            p["left_at"] = old.get("left_at")
+            if baseline and not old and not p["deleted"]:
+                changes.append(self._change("joined", p, now))
+            elif old and not old.get("deleted") and p["deleted"]:
+                p["left_at"] = now
+                changes.append(self._change("left", p, now))
+            elif old and old.get("deleted") and not p["deleted"]:
+                p["left_at"] = None
+                changes.append(self._change("reactivated", p, now))
+            people[sid] = p
+        for sid, old in prev.items():  # 목록에서 아예 사라짐 → 퇴사(추정)로 남겨 둠
+            if sid in seen:
+                continue
+            gone = {**old, "deleted": True, "gone": True}
+            if not old.get("deleted"):
+                gone["left_at"] = now
+                changes.append(self._change("left", gone, now))
+            people[sid] = gone
+
+        cutoff = now - KEEP_CHANGES_DAYS * 86400
+        self.state = {"synced_at": now, "fields_at": now if refresh_fields else self.state.get("fields_at", 0),
+                      "people": people,
+                      "changes": [c for c in self.state["changes"] + changes if c["ts"] >= cutoff]}
+        self.warnings = list(dict.fromkeys(warnings))
+        self._live.clear()
+        self._save()
+        kinds = [c["type"] for c in changes]
+        return {"total": sum(1 for p in people.values() if not p["deleted"]), "joined": kinds.count("joined"),
+                "left": kinds.count("left"), "reactivated": kinds.count("reactivated")}
+
+    @staticmethod
+    def _change(kind: str, p: dict, now: float) -> dict:
+        return {"ts": now, "type": kind, "slack_id": p["slack_id"], "email": p.get("email", ""),
+                "name": p.get("name_ko") or p.get("name_en") or p.get("display_name") or p["slack_id"]}
+
+    def due(self) -> bool:
+        return self.clock() - self.state["synced_at"] >= self.refresh_minutes * 60
+
+    def start_loop(self) -> None:
+        """백그라운드: 시작 즉시 1회 + refresh_minutes 마다."""
+        def loop():
+            while True:
+                if self.due():
+                    try:
+                        self.sync()
+                    except Exception:  # noqa: BLE001  (오류는 self.error 로 화면에 표시)
+                        pass
+                self.sleep(60)
+        threading.Thread(target=loop, name="people-sync", daemon=True).start()
+
+    # ------------------------------------------------------------------ 화면용
+    def view(self, p: dict, live: dict | None = None) -> dict:
+        """저장된 사람 → 화면 표시용 (상태 해석 · LDAP · DM 링크)."""
+        now = self.clock()
+        st = status_of(live["profile"] if live and live.get("profile") else p.get("status_raw") or {}, now)
+        fields = dict(p.get("fields") or {})
+        if live and live.get("fields") is not None:
+            fields.update(live["fields"])
+        ldap = fields.get("ldap", "")
+        ldap_guess = False
+        if not ldap and self.ldap_from_email and p.get("email"):
+            ldap, ldap_guess = p["email"].split("@")[0], True
+        team, sid = p.get("team_id", ""), p.get("slack_id", "")
+        fs = p.get("first_seen")
+        return {**p, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
+                "phone": fields.get("phone") or p.get("phone", ""), "extra": {k: v for k, v in fields.items()
+                                                                            if k not in ("ldap", "seat", "phone")},
+                "status": st, "vacation": _match(st["text"], st["emoji"], self.vacation),
+                "meeting": _match(st["text"], st["emoji"], self.meeting),
+                "new": bool(fs and now - fs < self.new_days * 86400 and not p.get("deleted")),
+                "presence": (live or {}).get("presence", ""),
+                "dm_app": f"slack://user?team={team}&id={sid}" if team and sid else "",
+                "dm_web": f"https://app.slack.com/client/{team}/{sid}" if team and sid else ""}
+
+    def people(self, q: str = "", filt: str = "") -> list[dict]:
+        rows = [self.view(p) for p in self.state["people"].values()]
+        if filt == "left":
+            rows = [r for r in rows if r["deleted"]]
+        elif filt != "all":
+            rows = [r for r in rows if not r["deleted"]]
+            if filt == "new":
+                rows = [r for r in rows if r["new"]]
+            elif filt in ("vacation", "meeting"):
+                rows = [r for r in rows if r[filt]]
+            elif filt == "guest":
+                rows = [r for r in rows if r["guest"]]
+        if q:
+            words = q.lower().split()
+            rows = [r for r in rows if all(w in self._haystack(r) for w in words)]
+        return sorted(rows, key=lambda r: (r["name_ko"] or r["name_en"] or r["display_name"] or "~").lower())
+
+    @staticmethod
+    def _haystack(r: dict) -> str:
+        return " ".join(str(x) for x in (r["name_ko"], r["name_en"], r["display_name"], r["email"], r["ldap"], r["title"],
+                                         r["phone"], r["seat"], r["slack_id"], *r["extra"].values())).lower()
+
+    def counts(self) -> dict:
+        rows = [self.view(p) for p in self.state["people"].values()]
+        act = [r for r in rows if not r["deleted"]]
+        return {"": len(act), "new": sum(r["new"] for r in act), "left": len(rows) - len(act),
+                "vacation": sum(r["vacation"] for r in act), "meeting": sum(r["meeting"] for r in act),
+                "guest": sum(r["guest"] for r in act), "all": len(rows)}
+
+    def get(self, slack_id: str, live: bool = True) -> tuple[dict | None, str]:
+        """사람 하나 (live=True 면 지금 상태 · 접속 여부를 Slack 에서 새로 조회). 반환: (사람, 오류)."""
+        p = self.state["people"].get(slack_id)
+        if not p:
+            return None, ""
+        if not live or p.get("deleted"):
+            return self.view(p), ""
+        ent = self._live.get(slack_id)
+        err = ""
+        if not ent or self.clock() - ent[0] > LIVE_TTL:
+            data = {}
+            client = self.client_factory(self.token)
+            try:
+                prof = client.profile(slack_id)
+                data["profile"] = prof
+                if self.field_map:
+                    try:
+                        labels = client.field_labels()
+                        data["fields"] = custom_fields(prof, labels, self.field_map)
+                    except SlackApiError:
+                        pass
+                data["presence"] = client.presence(slack_id)
+            except SlackApiError as e:
+                err = str(e)
+            ent = (self.clock(), data)
+            if not err:
+                self._live[slack_id] = ent
+        return self.view(p, ent[1]), err
+
+    def changes(self, days: int = 30) -> list[dict]:
+        cutoff = self.clock() - days * 86400
+        return sorted((c for c in self.state["changes"] if c["ts"] >= cutoff), key=lambda c: -c["ts"])

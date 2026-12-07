@@ -5,6 +5,7 @@ from flask import render_template, request
 
 from .. import terms
 from ..service import TTLCache
+from . import core
 from .core import app, svc
 
 
@@ -39,7 +40,7 @@ def page(template, **ctx):
                            site_links=[x for x in (s.settings.get("site_links") or []) if x.get("url")],
                            sel_accounts=accounts or [], sel_regions=regions or [], demo=app.config.get("DEMO"),
                            clouds=[(k, t) for k, t in CLOUDS if k in set(account_cloud().values())],
-                           sel_cloud=sel_cloud(), **ctx)
+                           sel_cloud=sel_cloud(), has_people=bool(core.PEOPLE and core.PEOPLE.enabled), **ctx)
 
 
 def fsnap():

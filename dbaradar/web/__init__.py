@@ -5,7 +5,7 @@
   filters   템플릿 필터 · 전역 함수
   context   화면 공통 (계정 · 리전 · 클라우드 필터, page(), fsnap())
   auth      Basic 인증 · 첫 수집 대기 · 새로고침
-  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions · notify_settings)
+  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions · notify_settings · people)
 
 라우트는 모두 core.app 하나에 등록되므로 url_for('inventory') 같은 엔드포인트 이름은 함수 이름 그대로다.
 """
@@ -21,12 +21,13 @@ from flask import Flask
 from ..history import History
 from ..notify import Notifier
 from ..notify.slack import SlackError
+from ..people import Directory
 from ..service import Service
 from ..versions import VersionAnalyzer
 from . import core
 from . import auth, filters  # noqa: F401  (등록 순서: 인증 → 필터 → 화면)
 from .core import app, svc
-from .views import aws_pages, dashboard, inventory, network, notify_settings, replication, versions  # noqa: F401
+from .views import aws_pages, dashboard, inventory, network, notify_settings, people, replication, versions  # noqa: F401
 
 
 def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
@@ -80,6 +81,15 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
         core.NOTIFIER.start_metric_loop(lambda: core.SERVICE.snapshot(), lambda name: core.SERVICE._acct(name))
     # 알림 'DB 로그 오류': 인벤토리 '오류' 링크와 같은 조회 결과(캐시)를 함께 씀
     core.NOTIFIER.db_log_source = inventory.db_log_error_summary
+    # 사람 찾기 (Slack 프로필): 설정에 people 이 있을 때만. 데모는 가짜 Slack 응답으로 바로 한 번 조회
+    if demo:
+        from ..demo import FakeSlack
+        core.PEOPLE = Directory(cfg, os.path.join("data", "demo"), client_factory=FakeSlack)
+        core.PEOPLE.sync()
+    else:
+        core.PEOPLE = Directory(cfg, "data")
+        if core.PEOPLE.enabled and core.PEOPLE.token:
+            core.PEOPLE.start_loop()
     core.SERVICE.start_collector(interval)
     return app
 

@@ -22,6 +22,7 @@ DEMO_CONFIG = {
                "log_group_prefixes": ["/ec2/db/"], "log_group_patterns": []},
     "route53": {"include_public_zones": False, "record_types": ["A", "AAAA", "CNAME"]},
     "logs": {"extra_prefixes": [], "include_dms": True},
+    "people": {"slack": {"fields": {"ldap": "LDAP", "seat": "자리"}}},
 }
 
 
@@ -872,9 +873,9 @@ _ALI.update({
          "SwitchTime": "2026-12-12T17:00:00Z", "Deadline": "2026-12-20T17:00:00Z"}], "TotalRecordCount": 1},
     ("rds", "cn-shanghai", "DescribeEvents"): {"EventItems": {"EventItems": [
         {"EventId": 1, "EventName": "HaSwitch", "EventType": "NetworkInterruption", "EventReason": "primary instance failure",
-         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": "2026-11-20T03:10:00Z"},
+         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": (NOW - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")},
         {"EventId": 2, "EventName": "MinorVersionUpgrade", "EventType": "InstanceMaintenance", "EventReason": "scheduled",
-         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": "2026-11-18T19:00:00Z"}]}, "TotalRecordCount": 2},
+         "ResourceName": "rm-uf6demo01", "ResourceType": "instance", "EventTime": (NOW - timedelta(days=4)).strftime("%Y-%m-%dT%H:%M:%SZ")}]}, "TotalRecordCount": 2},
     ("pvtz", None, "DescribeZones"): {"Zones": {"Zone": [
         {"ZoneId": "zone-demo1", "ZoneName": "cn.internal", "RecordCount": 2, "IsPtr": False, "Remark": "중국 내부 도메인"}]},
         "TotalItems": 1},
@@ -962,3 +963,44 @@ def demo_ali_call(self, product, region, action, params=None):
     if product == "mongo":
         raise AliError("Forbidden.RAM", "User not authorized to operate on the specified resource.", 403)
     return _ALI.get((product, region, action)) or {}
+
+
+# ----------------------------------------------------------------------------- 사람 찾기 (Slack 가짜 응답)
+# 가상의 인물 (실제 사람 아님)
+_SLACK_FIELDS = {"Xf01": "LDAP", "Xf02": "자리", "Xf03": "내선"}
+_SLACK_PEOPLE = [
+    # id, 실명, 표시 이름, 메일, 직함, 전화, 상태 텍스트, 상태 이모지, LDAP, 자리, 비활성, 게스트
+    ("U001", "김하늘", "Haneul Kim", "haneul.kim@example.com", "DBA", "010-0000-0001", "", "", "haneul.kim", "본관 7층 A-12", False, False),
+    ("U002", "이도윤", "Doyun Lee", "doyun.lee@example.com", "백엔드 개발", "", "연차", ":palm_tree:", "doyun.lee", "본관 6층 B-03", False, False),
+    ("U003", "박서연", "Seoyeon Park", "seoyeon.park@example.com", "플랫폼 엔지니어", "010-0000-0003", "In a meeting", ":spiral_calendar_pad:", "seoyeon.park", "본관 7층 A-15", False, False),
+    ("U004", "최민준", "Minjun Choi", "minjun.choi@example.com", "보안", "", "", "", "minjun.choi", "별관 2층", True, False),
+    ("U005", "Alex Morgan", "", "alex.morgan@partner.example.net", "외부 협력사", "", "", "", "", "", False, True),
+]
+
+
+class FakeSlack:
+    """데모: Slack Web API 대신 고정 응답 (users.list · team.profile.get · users.profile.get · users.getPresence)."""
+
+    def __init__(self, token=""):
+        pass
+
+    @staticmethod
+    def _profile(row):
+        sid, real, disp, mail, title, phone, st, emo, ldap, seat, _, _ = row
+        return {"real_name": real, "display_name": disp, "email": mail, "title": title, "phone": phone,
+                "status_text": st, "status_emoji": emo, "status_expiration": 0,
+                "fields": {"Xf01": {"value": ldap}, "Xf02": {"value": seat}, "Xf03": {"value": f"7{sid[-3:]}"}}}
+
+    def users(self):
+        out = [{"id": r[0], "team_id": "T0DEMO", "deleted": r[10], "is_restricted": r[11], "is_bot": False,
+                "tz": "Asia/Seoul", "profile": self._profile(r)} for r in _SLACK_PEOPLE]
+        return out + [{"id": "B001", "team_id": "T0DEMO", "is_bot": True, "profile": {"real_name": "dba-radar"}}]
+
+    def field_labels(self):
+        return dict(_SLACK_FIELDS)
+
+    def profile(self, user_id):
+        return next(self._profile(r) for r in _SLACK_PEOPLE if r[0] == user_id)
+
+    def presence(self, user_id):
+        return "active" if user_id in ("U001", "U003") else "away"

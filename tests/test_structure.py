@@ -17,7 +17,7 @@ ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/me
           "/settings/notify/unmute", "/settings/notify/mute-route", "/settings/notify/check-metrics",
           "/settings/notify/mute-server", "/settings/notify/unmute-server", "/settings/notify/alert",
           "/settings/notify/alert/delete", "/settings/notify/alert/toggle", "/settings/notify/destinations", "/api/db-log-errors",
-          "/logs/ali"}
+          "/logs/ali", "/people", "/people/view", "/people/sync"}
 
 
 class StructureTest(unittest.TestCase):
@@ -49,6 +49,13 @@ class StructureTest(unittest.TestCase):
         import app
         rules = {r.rule for r in app.app.url_map.iter_rules() if r.endpoint != "static"}
         self.assertEqual(rules, ROUTES)
+
+    def test_example_config_is_valid_yaml(self):
+        import os
+        import yaml
+        with open(os.path.join(ROOT, "config.example.yaml"), encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        self.assertIn("Role", cfg["ec2_db"]["tags"])
 
     def test_templates_found_from_package_app(self):
         import app

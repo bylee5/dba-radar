@@ -404,6 +404,37 @@ python -m dbaradar.notify --test   # 각 받는 곳으로 테스트 메시지
 - 지원 종료 런타임 기준은 `lambda.deprecated_runtimes`, 임박 기준은 `lambda.ending_runtimes` 로 바꿀 수 있습니다.
 - 필요한 권한: IAM 정책의 `S3`, `Lambda` 항목 (`s3:ListAllMyBuckets` 와 버킷 설정 조회 권한, `lambda:ListFunctions`).
 
+## 사람 찾기 (Slack 프로필)
+
+오른쪽 위 **👤 사람 찾기**에서 Slack 프로필로 사람을 찾습니다. 이름·영어 이름·메일·LDAP·전화·자리로 검색하고, 휴가·회의 상태와 Slack DM 링크를 함께 봅니다.
+HR API 는 나중에 같은 목록에 메일 주소 기준으로 합칠 예정입니다 (두 곳 값이 다르면 HR 우선).
+
+| 항목 | Slack 에서 가져오는 곳 |
+|---|---|
+| 한글 · 영어 이름 | 실명 · 표시 이름 중 한글이 들어간 것 → 한글 이름, 나머지 → 영어 이름 |
+| 메일 · 전화 · 직함 | 프로필 (`users:read.email` 필요) |
+| LDAP · 자리 | 프로필 **사용자 정의 필드** — `people.slack.fields` 에 필드 이름 지정 (`ldap_from_email: true` 면 메일 앞부분으로 대신) |
+| 휴가 · 회의 | Slack 상태 이모지 · 문구로 추정 (🌴 · "연차" → 휴가, 📅 · "회의 중" → 회의). 캘린더 앱이 연동돼 있으면 회의가 자동으로 잡힘 |
+| 접속 상태 | 상세 화면을 열 때 `users.getPresence` |
+| Slack DM | `slack://user?team=…&id=…` (앱) · `app.slack.com` (브라우저) 링크 |
+| 신규 입사 | 지난 조회에 없던 사람이 새로 나타남 (첫 조회는 기준점) — `new_days` 동안 표시 |
+| 퇴사(추정) | Slack 계정 비활성화 또는 목록에서 사라짐 |
+
+```yaml
+people:
+  slack:
+    token_env: SLACK_BOT_TOKEN          # Bot Token(xoxb-…) 은 환경변수로만
+    fields: {ldap: LDAP, seat: 자리}     # Slack 프로필 사용자 정의 필드 이름
+  refresh_minutes: 60                   # 전체 목록을 다시 받는 주기
+  fields_hours: 24                      # 사용자 정의 필드(사람별 조회)를 다시 읽는 주기
+  new_days: 30
+  # vacation: {keywords: [휴가, 연차, 반차], emojis: [":palm_tree:"]}   # 휴가 · 회의 판단 규칙 바꾸기
+  # meeting:  {keywords: [회의, meeting], emojis: [":spiral_calendar_pad:"]}
+```
+
+- Slack 앱 권한(Bot Token Scopes): `users:read` · `users:read.email` · `users.profile:read`. DM 링크만 쓰므로 메시지 전송 권한은 필요 없습니다.
+- 목록은 `data/people.json` 에 저장합니다 (개인정보 — `data/` 는 git 에서 제외). 화면 접근은 `DBARADAR_BASIC_AUTH` 나 사내 SSO 로 제한하세요.
+
 ## 보안
 
 - 기본 바인딩은 `127.0.0.1` 입니다. 사내 공유가 필요하면 `--host 0.0.0.0` 으로 실행하고, 리버스 프록시(사내 SSO 등) 뒤에 두거나 최소한 `DBARADAR_BASIC_AUTH=user:password` 환경변수로 Basic 인증을 켜세요.
@@ -443,12 +474,13 @@ dbaradar/
     client.py               API 클라이언트 · 서명 · 자격증명 (ECS RAM 역할 / OIDC / 프로파일 / 환경변수)
     base.py                 수집기 공통 (리전 미지원 · 세부 조회 권한 없음 · 화이트리스트)
     rds.py · polardb.py · mongo.py · ecs.py · dts.py
+  people/                   사람 찾기 — slack(Web API · 프로필 해석) · directory(목록 저장 · 입사/퇴사 비교)
   notify/                   Slack 알림 — catalog(알림 항목) · alerts(데이터 항목 판정) · metrics(지표) · dedup(반복 방지) · slack(웹훅 전송)
   web/                      웹 화면 (Flask)
     core.py                 Flask 객체 · 실행 중 상태
     filters.py · context.py 템플릿 필터 / 계정 · 리전 · 클라우드 필터, page() · fsnap()
     auth.py                 Basic 인증 · 첫 수집 대기 · 새로고침
-    views/                  dashboard · inventory · aws_pages · replication · network · versions
+    views/                  dashboard · inventory · aws_pages · replication · network · versions · people
 templates/, static/         화면 템플릿 · CSS · JS
 tests/                      테스트 (unittest)
 ```
