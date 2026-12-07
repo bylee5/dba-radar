@@ -45,14 +45,9 @@
 {% if d.error and d.slack_on %}<p class="notice bad">마지막 Slack 조회 실패: {{ d.error }}</p>{% endif %}
 {% for w in d.warnings %}<p class="notice">{{ w }}</p>{% endfor %}
 
-<form method="get" class="toolbar" style="gap:8px">
-  <input type="search" name="q" value="{{ q }}" placeholder="이름 · 영어 이름 · 메일 · LDAP · 전화 · 자리" size="40" autofocus>
-  {% if filt %}<input type="hidden" name="f" value="{{ filt }}">{% endif %}
-  <button class="btn">찾기</button>
-  <span class="seg">
-    {% for k, t in filters %}<a href="?{{ qs(f=k or None) }}" class="{{ 'on' if filt == k }}">{{ t }} {{ counts.get(k, 0) }}</a>{% endfor %}
-  </span>
-</form>
+<span class="seg">
+  {% for k, t in filters %}<a href="?{{ qs(f=k or None, q=None) }}" class="{{ 'on' if filt == k }}">{{ t }} {{ counts.get(k, 0) }}</a>{% endfor %}
+</span>
 <form method="post" action="{{ url_for('people_sync') }}" style="display:inline">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="btn ghost small" title="{{ d.sources }} 에서 전체 목록을 지금 다시 받기 ({{ d.refresh_minutes }}분마다 자동)">⟳ 지금 다시 받기</button>
@@ -61,7 +56,8 @@
 {%- if d.hr_enabled %} 이름 · LDAP · 부서 · 직책 · 전화는 HR 값을 우선하고, 퇴사는 HR 재직자 목록에서 빠진 날로 기록합니다. HR 과 Slack 은 메일 주소로 묶습니다.
 {%- else %} 퇴사는 Slack 계정 비활성화로 추정합니다.{% endif %} 입사일 · 퇴사일의 * 는 목록에 처음 나타나거나 빠진 날로 추정한 값입니다.</span>
 
-{{ toolbar('pp', '표 안에서 검색...') }}
+{% if q %}<p class="notice small">주소의 검색어 <b>{{ q }}</b> 로 걸러진 목록입니다 · <a href="?{{ qs(q=None) }}">전체 보기</a></p>{% endif %}
+{{ toolbar('pp', '이름 · 영어 이름 · 메일 · LDAP · 전화 · 자리 · 부서 검색...') }}
 {% if rows %}<p class="small"><span class="seg small fold-all"><a href="#" data-fold-all="pp" data-v="open">모두 펼치기</a><a href="#" data-fold-all="pp" data-v="close">부서만 보기</a></span></p>{% endif %}
 <div class="scroll">
 <table class="grid sortable" id="pp">

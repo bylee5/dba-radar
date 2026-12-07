@@ -673,6 +673,18 @@ class PeoplePageTest(unittest.TestCase):
         self.assertEqual(body.count('<tr data-group="DB운영팀">'), 2)
         self.assertIn('data-fold-all="pp" data-v="close">부서만 보기', body)
 
+    def test_single_search_box_like_other_pages(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertEqual(body.count('type="search"'), 1)                        # 검색칸은 하나 (다른 메뉴와 같은 표 검색)
+        self.assertIn('class="tsearch" data-table="pp"', body)
+        self.assertNotIn('name="q"', body)
+        self.assertNotIn(">찾기</button>", body)
+        self.assertIn('href="?f=left" class="">퇴사(추정)', body)                # 필터 탭은 그대로
+        body = self.client.get("/people?q=hkim&f=all").get_data(as_text=True)   # 예전 주소(?q=)도 동작
+        self.assertIn("검색어 <b>hkim</b> 로 걸러진 목록", body)
+        self.assertIn('href="?f=all">전체 보기', body)
+        self.assertIn('href="?f=left" class="">퇴사(추정)', body)                # 탭을 누르면 검색어는 지움
+
     def test_reading_guess_filter_page(self):
         body = self.client.get("/people").get_data(as_text=True)
         self.assertIn('href="?f=guess" class="">읽기 추정 0</a>', body)
