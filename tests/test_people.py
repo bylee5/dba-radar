@@ -691,6 +691,22 @@ class PeoplePageTest(unittest.TestCase):
         self.assertIn('href="?f=all">전체 보기', body)
         self.assertIn('href="?f=left" class="">퇴사(추정)', body)                # 탭을 누르면 검색어는 지움
 
+    def test_name_column_merges_english_status_and_dm(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        head = re.search(r"<thead><tr>(.*?)</tr></thead>", body).group(1)
+        self.assertEqual(re.findall(r"<th>([^<]+)</th>", head),
+                         ["이름", "LDAP", "메일", "전화", "자리", "부서/직책", "입사일", "근무"])   # 영어 이름 · 상태 · Slack 칸 없음
+        self.assertIn('colspan="8"', body)
+        row = body.split("view?id=U006\"")[1].split("</td>")[0]                       # 정우진 행의 이름 칸
+        self.assertIn('class="pp-en">Chris', row)                              # 영어 이름 (읽기)
+        self.assertIn("(크리스)", row)
+        self.assertIn(">DM</a>", row)                                          # Slack DM 도 같은 칸
+        cells = [b.split("</td>")[0] for b in body.split('class="nowrap pp-who"')[1:]]
+        self.assertTrue(any("🌴 휴가" in c or "📅 회의" in c for c in cells))      # 상태도 같은 칸
+        self.assertIn('<th>입사일</th><th>퇴사일</th><th>근무</th></tr>',
+                      self.client.get("/people?f=all").get_data(as_text=True))
+        self.assertIn('colspan="9"', self.client.get("/people?f=all").get_data(as_text=True))
+
     def test_reading_guess_filter_page(self):
         body = self.client.get("/people").get_data(as_text=True)
         self.assertIn('href="?f=guess" class="">읽기 추정 0</a>', body)

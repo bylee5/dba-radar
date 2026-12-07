@@ -486,3 +486,6 @@ table.policy tr.st-off td { color: var(--muted); }
 span.pp-thumb.pp-initial { font-size: 11px; }
 span.pp-photo.pp-initial { font-size: 56px; }
 tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); padding-top: 8px; }
+.pp-who .pp-en { color: var(--muted); }
+.pp-who .pp-dm { float: right; margin-left: 12px; font-size: 12px; line-height: 22px; }
+.pp-who .pp-st { display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
