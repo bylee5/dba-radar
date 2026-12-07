@@ -287,8 +287,10 @@ class Directory:
                 "name": p.get("name_ko") or p.get("name_en") or p.get("display_name") or p["slack_id"]}
 
     def due(self) -> bool:
-        last = max(self.state["synced_at"] if self.slack_on else 0, self.state.get("hr_synced_at", 0) if self.hr_on else 0)
-        return self.clock() - last >= self.refresh_minutes * 60
+        """켜진 곳 중 하나라도 받을 때가 됐으면 (새로 붙인 Slack 은 HR 을 최근에 받았어도 바로)."""
+        lasts = [self.state["synced_at"]] if self.slack_on else []
+        lasts += [self.state.get("hr_synced_at", 0)] if self.hr_on else []
+        return bool(lasts) and self.clock() - min(lasts) >= self.refresh_minutes * 60
 
     def start_loop(self) -> None:
         """백그라운드: 시작 즉시 1회 + refresh_minutes 마다."""

@@ -406,6 +406,12 @@ class HrDirectoryTest(unittest.TestCase):
             self.assertEqual(d.sources, "HR")
             d2 = Directory({"people": {"hr": {"active_url": "https://x"}}}, self.tmp.name)
             self.assertFalse(d2.hr_on)                                                  # 토큰이 없으면 HR 도 꺼짐
+            self.assertFalse(d.due())                                                   # HR 을 방금 받음
+        with mock.patch.dict(os.environ, {"SLACK_BOT_TOKEN": "xoxb-test"}):              # 나중에 Slack 토큰을 넣으면
+            d = Directory({"people": {"slack": {}, "hr": {"active_url": "https://x"}}}, self.tmp.name,
+                          client_factory=None, hr_client_factory=lambda tok: self.hr, clock=lambda: self.now[0])
+            self.assertTrue(d.slack_on)
+            self.assertTrue(d.due())                                                    # HR 이 최근이어도 Slack 은 바로 받음
 
 
 class ReadingTest(unittest.TestCase):
