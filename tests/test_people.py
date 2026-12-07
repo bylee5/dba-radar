@@ -680,6 +680,12 @@ class PeoplePageTest(unittest.TestCase):
         self.assertNotIn('name="q"', body)
         self.assertNotIn(">찾기</button>", body)
         self.assertIn('href="?f=left" class="">퇴사(추정)', body)                # 필터 탭은 그대로
+        rows = body.split('<div class="toolbar-row">')[1:]                           # 조작줄 두 줄로 정렬
+        self.assertEqual(len(rows), 2)
+        rows[1] = rows[1].split('<div class="scroll">')[0]
+        self.assertIn("지금 다시 받기", rows[0])                                  # 1줄: 필터 탭 + 다시 받기
+        self.assertIn('class="tsearch"', rows[1])                                # 2줄: 검색 + CSV + 펼치기
+        self.assertIn("부서만 보기", rows[1])
         body = self.client.get("/people?q=hkim&f=all").get_data(as_text=True)   # 예전 주소(?q=)도 동작
         self.assertIn("검색어 <b>hkim</b> 로 걸러진 목록", body)
         self.assertIn('href="?f=all">전체 보기', body)
