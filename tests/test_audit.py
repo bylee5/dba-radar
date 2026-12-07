@@ -323,6 +323,14 @@ class AuditPageTest(unittest.TestCase):
         for u in ("/audit?days=bogus&method=DELETE&status=x", "/audit?days=180&status=denied", "/audit?q=%25"):
             self.assertEqual(self.client.get(u).status_code, 200, u)
 
+    def test_summary_cards_show_numbers(self):
+        # sm.get 은 Jinja 에서 dict.get 메서드로 풀려 "<built-in method get ...>" 이 찍혔음
+        self.client.get("/versions")
+        self.client.get("/versions")
+        body = self.client.get("/audit").get_data(as_text=True)
+        self.assertNotIn("built-in method", body)
+        self.assertRegex(body, r'조회</div><div class="card-num">[1-9]\d*</div>')
+
     def test_menu_link(self):
         body = self.client.get("/").get_data(as_text=True)
         self.assertIn('href="/audit"', body)

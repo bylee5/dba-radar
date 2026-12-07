@@ -24,26 +24,26 @@
 </form>
 
 <section class="cards">
-  <div class="card"><div class="card-label">전체</div><div class="card-num">{{ sm.total }}</div></div>
-  <a class="card {{ 'zero' if not sm.get }}" href="?{{ qs(method='GET') }}"><div class="card-label">조회</div><div class="card-num">{{ sm.get }}</div></a>
-  <a class="card {{ 'zero' if not sm.post }}" href="?{{ qs(method='POST') }}"><div class="card-label">변경</div><div class="card-num">{{ sm.post }}</div></a>
-  <a class="card {{ 'zero' if not sm.error }}" href="?{{ qs(status='error') }}"><div class="card-label">오류</div><div class="card-num">{{ sm.error }}</div></a>
-  <a class="card {{ 'zero' if not sm.denied }}" href="?{{ qs(status='denied') }}"><div class="card-label">인증 실패</div><div class="card-num {{ 'bad-text' if sm.denied }}">{{ sm.denied }}</div></a>
+  <div class="card"><div class="card-label">전체</div><div class="card-num">{{ sm['total'] }}</div></div>
+  <a class="card {{ 'zero' if not sm['get'] }}" href="?{{ qs(method='GET') }}"><div class="card-label">조회</div><div class="card-num">{{ sm['get'] }}</div></a>
+  <a class="card {{ 'zero' if not sm['post'] }}" href="?{{ qs(method='POST') }}"><div class="card-label">변경</div><div class="card-num">{{ sm['post'] }}</div></a>
+  <a class="card {{ 'zero' if not sm['error'] }}" href="?{{ qs(status='error') }}"><div class="card-label">오류</div><div class="card-num">{{ sm['error'] }}</div></a>
+  <a class="card {{ 'zero' if not sm['denied'] }}" href="?{{ qs(status='denied') }}"><div class="card-label">인증 실패</div><div class="card-num {{ 'bad-text' if sm['denied'] }}">{{ sm['denied'] }}</div></a>
 </section>
 
-{% if sm.ips %}
+{% if sm['ips'] %}
 <h2>IP 별</h2>
 <table class="grid">
   <thead><tr><th>IP</th><th>요청</th><th>변경</th><th>마지막 접속</th></tr></thead>
   <tbody>
-  {% for r in sm.ips %}
+  {% for r in sm['ips'] %}
   <tr><td class="mono"><a href="?{{ qs(ip=r.ip) }}">{{ r.ip }}</a></td><td>{{ r.n }}</td><td>{{ r.post or 0 }}</td><td>{{ fmt_at(r.last) }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
 {% endif %}
 
-<h2>기록 <span class="muted small">최근 {{ rows|length }}건{% if sm.total > rows|length %} (전체 {{ sm.total }}건 중 — 전체는 CSV 로){% endif %}</span></h2>
+<h2>기록 <span class="muted small">최근 {{ rows|length }}건{% if sm['total'] > rows|length %} (전체 {{ sm['total'] }}건 중 — 전체는 CSV 로){% endif %}</span></h2>
 {{ toolbar('au', '표 안에서 검색...') }}
 <div class="scroll">
 <table class="grid sortable" id="au">
