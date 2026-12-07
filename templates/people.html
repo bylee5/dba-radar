@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import toolbar, face %}
-{% block title %}구성원{% endblock %}
+{% block title %}임직원{% endblock %}
 {% set show_leave = filt in ('left', 'all') %}
 {% macro status_cell(r) -%}
   {%- if r.deleted %}<span class="badge off">퇴사(추정)</span>
@@ -15,13 +15,13 @@
 {% set synced = [] %}
 {%- if d.hr_enabled and d.state.hr_synced_at %}{% set _ = synced.append('HR 조회 ' ~ (d.state.hr_synced_at|dt_epoch)) %}{% endif %}
 {%- if d.slack_on and d.state.synced_at %}{% set _ = synced.append('Slack 조회 ' ~ (d.state.synced_at|dt_epoch)) %}{% endif %}
-<h1>구성원 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
+<h1>임직원 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
 
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
 
 {% if not d.enabled %}
 <div class="notice">
-  구성원 화면이 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, 토큰을 환경변수(<code>HR_API_TOKEN</code> · <code>SLACK_BOT_TOKEN</code>)로 설정한 뒤 다시 시작하세요.
+  임직원 화면이 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, 토큰을 환경변수(<code>HR_API_TOKEN</code> · <code>SLACK_BOT_TOKEN</code>)로 설정한 뒤 다시 시작하세요.
   <pre class="small">people:
   hr:                                   # 사내 HR API (없으면 Slack 만)
     active_url: https://.../v1/user/list/active

@@ -1,4 +1,4 @@
-"""구성원: HR API · Slack 프로필(이름 · 메일 · LDAP · 부서 · 직책 · 전화 · 자리 · 휴가 · 회의 · DM) · 입사 · 퇴사."""
+"""임직원: HR API · Slack 프로필(이름 · 메일 · LDAP · 부서 · 직책 · 전화 · 자리 · 휴가 · 회의 · DM) · 입사 · 퇴사."""
 from __future__ import annotations
 
 from flask import abort, redirect, request, url_for

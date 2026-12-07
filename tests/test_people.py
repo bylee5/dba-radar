@@ -1,4 +1,4 @@
-"""구성원: Slack 사용자 조회 · 입사 · 퇴사 비교 · 화면 (실제 Slack 에는 접속하지 않음)."""
+"""임직원: Slack 사용자 조회 · 입사 · 퇴사 비교 · 화면 (실제 Slack 에는 접속하지 않음)."""
 import os
 import re
 import tempfile
@@ -559,7 +559,7 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people?q=seoyeon").get_data(as_text=True)
         self.assertIn("박서연", body)
         self.assertNotIn("이도윤", body)
-        self.assertIn("구성원", self.client.get("/").get_data(as_text=True))   # 메뉴
+        self.assertIn("임직원", self.client.get("/").get_data(as_text=True))   # 메뉴
 
     def test_person_detail_live(self):
         r = self.client.get("/people/view?id=U003")
@@ -587,8 +587,8 @@ class PeoplePageTest(unittest.TestCase):
 
     def test_grouped_by_department(self):
         body = self.client.get("/people").get_data(as_text=True)
-        self.assertIn("<h1>구성원 ", body)
-        self.assertIn("👤 구성원", body)
+        self.assertIn("<h1>임직원 ", body)
+        self.assertIn("👤 임직원", body)
         self.assertNotIn("사람 찾기", body)
         heads = re.findall(r'<tr class="grp-head" data-group="([^"]+)"', body)
         self.assertEqual(heads, ["DB운영팀", "백엔드개발팀", "인프라운영팀", "플랫폼팀", "협력사"])   # 부서 이름순
@@ -649,7 +649,7 @@ class PeoplePageTest(unittest.TestCase):
         try:
             body = self.client.get("/people").get_data(as_text=True)
             self.assertIn("SLACK_BOT_TOKEN", body)
-            self.assertNotIn("👤 구성원", body)                             # 꺼져 있으면 메뉴 숨김
+            self.assertNotIn("👤 임직원", body)                             # 꺼져 있으면 메뉴 숨김
         finally:
             core.PEOPLE = saved
 
