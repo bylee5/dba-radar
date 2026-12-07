@@ -23,6 +23,7 @@ VERSIONS: "VersionAnalyzer | None" = None
 VERSION_RESULT: dict = {}
 NOTIFIER = None  # dbaradar.notify.Notifier
 PEOPLE = None  # dbaradar.people.Directory (사람 찾기)
+AUDIT = None  # dbaradar.audit.AuditLog (감사 로그)
 DISPLAY_TZ = timezone(timedelta(hours=9))
 # 설정 변경 폼의 CSRF 토큰용 비밀값 (프로세스마다 새로 — 재시작하면 열려 있던 폼은 다시 열어야 함)
 _FORM_SECRET = os.urandom(32)

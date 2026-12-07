@@ -4,8 +4,9 @@
   core      Flask 객체 · 실행 중 상태 (Service, 표시 시간대, 버전 분석)
   filters   템플릿 필터 · 전역 함수
   context   화면 공통 (계정 · 리전 · 클라우드 필터, page(), fsnap())
+  audit     감사 로그 훅 (모든 요청을 IP 기준으로 기록, auth 보다 먼저 등록)
   auth      Basic 인증 · 첫 수집 대기 · 새로고침
-  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions · notify_settings · people)
+  views/    화면별 라우트 (dashboard · inventory · aws_pages · replication · network · versions · notify_settings · people · audit)
 
 라우트는 모두 core.app 하나에 등록되므로 url_for('inventory') 같은 엔드포인트 이름은 함수 이름 그대로다.
 """
@@ -18,6 +19,7 @@ from datetime import timedelta, timezone
 import yaml
 from flask import Flask
 
+from ..audit import AuditLog
 from ..history import History
 from ..notify import Notifier
 from ..notify.slack import SlackError
@@ -25,9 +27,9 @@ from ..people import Directory
 from ..service import Service
 from ..versions import VersionAnalyzer
 from . import core
-from . import auth, filters  # noqa: F401  (등록 순서: 인증 → 필터 → 화면)
+from . import audit as _audit_hooks, auth, filters  # noqa: F401  (등록 순서: 감사 로그 → 인증 → 필터 → 화면)
 from .core import app, svc
-from .views import aws_pages, dashboard, inventory, network, notify_settings, people, replication, versions  # noqa: F401
+from .views import audit, aws_pages, dashboard, inventory, network, notify_settings, people, replication, versions  # noqa: F401
 
 
 def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
@@ -50,6 +52,8 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
             cfg = yaml.safe_load(f) or {}
         hconf = cfg.get("history") or {}
         core.SERVICE = Service(cfg, history=History(hconf.get("db_path", os.path.join("data", "history.db"))))
+    # 감사 로그: 모든 요청을 접속 IP 기준으로 기록 (데모는 따로)
+    core.AUDIT = AuditLog.from_config(cfg, os.path.join("data", "audit-demo.db" if demo else "audit.db"))
     core.DISPLAY_TZ = timezone(timedelta(hours=float(cfg.get("display_utc_offset_hours", 9))))
     app.config["DEMO"] = demo
     # 백그라운드 주기 조회: 시작 즉시 1회 + 캐시 만료 주기마다 → 첫 접속 대기 감소, 변경 이력 기록

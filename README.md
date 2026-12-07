@@ -435,6 +435,24 @@ people:
 - Slack 앱 권한(Bot Token Scopes): `users:read` · `users:read.email` · `users.profile:read`. DM 링크만 쓰므로 메시지 전송 권한은 필요 없습니다.
 - 목록은 `data/people.json` 에 저장합니다 (개인정보 — `data/` 는 git 에서 제외). 화면 접근은 `DBARADAR_BASIC_AUTH` 나 사내 SSO 로 제한하세요.
 
+## 감사 로그
+
+오른쪽 위 **📜 감사 로그**에서 사이트 접속 기록을 봅니다. 모든 요청을 **접속 IP 기준**으로 남깁니다. 조회(GET), 변경(POST), 인증 실패(401)가 모두 포함됩니다.
+
+- 기록 항목: 시각, IP, 방식, 주소(쿼리 포함), 응답 코드, 소요 시간, 브라우저. 변경(POST)은 폼 값도 함께 남깁니다.
+- 폼 값 중 비밀값은 `***` 로 가립니다. 이름에 `csrf` · `token` · `secret` · `password` · `webhook` 이 들어가거나 `url` · `_key` 로 끝나는 값이 해당합니다.
+- 기간 · 방식 · 응답 · IP · 검색어로 걸러 볼 수 있고, 현재 조건을 CSV 로 내려받을 수 있습니다 (엑셀용 BOM 포함).
+- `data/audit.db`(SQLite)에 저장하며, 보관 기간(기본 180일)이 지난 기록은 자동으로 지웁니다. 데모 모드는 `data/audit-demo.db` 에 따로 남깁니다.
+- 공용 Basic 인증이라 사용자는 구분하지 않습니다. 앞단에 프록시 · 로드밸런서가 있다면 `trust_proxy: true` 로 설정해 `X-Forwarded-For` 의 첫 주소를 남기세요. 꺼 두면 이 헤더는 위조할 수 있으므로 무시합니다.
+
+```yaml
+audit:
+  enabled: true
+  retention_days: 180
+  trust_proxy: false
+  exclude: [/static/]          # 기록하지 않을 주소 (앞부분 일치)
+```
+
 ## 보안
 
 - 기본 바인딩은 `127.0.0.1` 입니다. 사내 공유가 필요하면 `--host 0.0.0.0` 으로 실행하고, 리버스 프록시(사내 SSO 등) 뒤에 두거나 최소한 `DBARADAR_BASIC_AUTH=user:password` 환경변수로 Basic 인증을 켜세요.
@@ -457,6 +475,7 @@ dbaradar/
   service.py                병렬 수집 · TTL 캐시 · 백그라운드 수집기, DB ↔ 도메인 ↔ 로그 ↔ ELB ↔ Lambda 연결
   checks.py                 권장사항(자체 점검) 규칙
   history.py                변경 이력 (SQLite)
+  audit.py                  감사 로그 (SQLite · 비밀값 가리기 · 보관 기간)
   netcheck.py               접속 검사 판정 (보안그룹 · 화이트리스트 · 경로)
   versions.py               보안취약점 (버전 · EOL · CVE)
   vmware.py                 vCenter VM 조회, DB 포트 탐지
@@ -479,8 +498,9 @@ dbaradar/
   web/                      웹 화면 (Flask)
     core.py                 Flask 객체 · 실행 중 상태
     filters.py · context.py 템플릿 필터 / 계정 · 리전 · 클라우드 필터, page() · fsnap()
+    audit.py                감사 로그 훅 (모든 요청 기록, auth 보다 먼저 등록)
     auth.py                 Basic 인증 · 첫 수집 대기 · 새로고침
-    views/                  dashboard · inventory · aws_pages · replication · network · versions · people
+    views/                  dashboard · inventory · aws_pages · replication · network · versions · people · audit
 templates/, static/         화면 템플릿 · CSS · JS
 tests/                      테스트 (unittest)
 ```
