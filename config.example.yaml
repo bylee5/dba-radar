@@ -230,3 +230,4 @@ checks:                         # 권장사항 > 자체 점검 기준
 #     # ldap_from_email: true     # LDAP 필드가 없으면 메일 앞부분으로
 #   refresh_minutes: 60
 #   new_days: 30
+#   en_reading: {Kadin: 케이든}  # 영어 이름의 한글 읽기가 틀리면 직접 지정 (대소문자 무시)

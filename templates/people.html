@@ -78,7 +78,7 @@
       {% if r.guest %} <span class="badge off" title="{{ 'HR 외부 인력' if r.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">게스트</span>{% endif %}
       {% if d.hr_enabled and not r.src_slack %} <span class="badge off" title="HR 에만 있음 (메일이 같은 Slack 계정 없음)">HR만</span>{% endif %}
       {% if d.hr_enabled and not r.src_hr %} <span class="badge off" title="Slack 에만 있음 (메일이 같은 HR 재직자 없음)">Slack만</span>{% endif %}</td>
-    <td>{{ r.name_en }}{% if r.name_en_ko %} <span class="muted small">({{ r.name_en_ko }})</span>{% endif %}</td>
+    <td>{{ r.name_en }}{% if r.name_en_ko and r.name_en_ko != r.name_en %} <span class="muted small" title="{{ r.name_en_ko_label }}">({{ r.name_en_ko }}{{ '*' if r.name_en_ko_src == 'rule' }})</span>{% endif %}</td>
     <td class="mono">{{ r.ldap }}{% if r.ldap_guess %} <span class="muted small" title="메일 주소 앞부분">(메일)</span>{% endif %}</td>
     <td class="mono">{% if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
     <td class="mono">{{ r.phone }}</td>

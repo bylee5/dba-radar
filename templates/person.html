@@ -4,7 +4,7 @@
 {% block content %}
 <p class="small"><a href="{{ url_for('people') }}">← 임직원</a></p>
 <h1>{{ p.name_ko or p.display_name or p.name_en or p.key }}
-  {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}){% endif %}</span>{% endif %}
+  {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}{{ '*' if p.name_en_ko_src == 'rule' }}){% endif %}</span>{% endif %}
   {% if p.deleted %}<span class="badge off">퇴사(추정)</span>{% endif %}
   {% if p.new %}<span class="badge ok">신규</span>{% endif %}
   {% if p.guest %}<span class="badge off">{{ '외부 인력' if p.src_hr else '게스트' }}</span>{% endif %}
@@ -19,7 +19,7 @@
   {% if p.corp_email %}<tr><th>공동체 메일</th><td class="mono"><a href="mailto:{{ p.corp_email }}">{{ p.corp_email }}</a></td></tr>{% endif %}
   <tr><th>한글 이름</th><td>{{ p.name_ko or '-' }}</td></tr>
   <tr><th>영어 이름</th><td>{{ p.name_en or '-' }}</td></tr>
-  <tr><th>영어 이름 (한글)</th><td>{{ p.name_en_ko or '-' }}</td></tr>
+  <tr><th>영어 이름 (한글)</th><td>{% if p.name_en_ko %}{{ p.name_en_ko }} <span class="muted small">({{ p.name_en_ko_label }}{{ ' — 틀리면 config.yaml 의 people.en_reading 에 지정' if p.name_en_ko_src == 'rule' }})</span>{% else %}-{% endif %}</td></tr>
   {% if p.src_slack %}<tr><th>Slack 표시 이름</th><td>{{ p.display_name or '-' }}</td></tr>{% endif %}
   <tr><th>부서/직책</th><td>{{ p.dept_role or '-' }}</td></tr>
   {% if p.grade %}<tr><th>직급</th><td>{{ p.grade }}</td></tr>{% endif %}

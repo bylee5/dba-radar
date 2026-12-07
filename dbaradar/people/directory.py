@@ -23,6 +23,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .hr import HrApiError, HrClient
+from .reading import SOURCES as READING_SOURCES, reading
 from .slack import SlackApiError, SlackClient, custom_fields, normalize, split_title, status_of
 from .tenure import tenure
 
@@ -74,6 +75,7 @@ class Directory:
         self.new_days = max(1, int(conf.get("new_days") or 30))
         self.vacation = {**VACATION, **(conf.get("vacation") or {})}
         self.meeting = {**MEETING, **(conf.get("meeting") or {})}
+        self.en_reading = {str(k): str(v) for k, v in (conf.get("en_reading") or {}).items() if k and v}
         self.tz = timezone(timedelta(hours=float((cfg or {}).get("display_utc_offset_hours", 9))))
         self.path = os.path.join(data_dir, "people.json")
         self.client_factory = client_factory or (lambda token: SlackClient(token, sleep=sleep))
@@ -362,6 +364,13 @@ class Directory:
                           datetime.fromtimestamp(now, self.tz).date(), self.tz, seen_src, gone_src))
         row["new"] = bool(fs and now - fs < self.new_days * 86400 and not row["deleted"])
         row["dept_role"] = "/".join(x for x in (row["dept"], row["role"]) if x)  # "DB운영팀/팀원"
+        # 영어 이름의 한글 읽기: Slack 이름 발음 → 직접 지정 → 한글 이름 → 사전 → 추정
+        if row["name_en_ko"]:
+            src = "slack"
+        else:
+            row["name_en_ko"], src = reading(row["name_en"], row["name_ko"], self.en_reading)
+        row["name_en_ko_src"] = src
+        row["name_en_ko_label"] = READING_SOURCES.get(src, "")
         return row
 
     def _rows(self) -> list[dict]:

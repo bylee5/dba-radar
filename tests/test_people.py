@@ -12,6 +12,7 @@ from unittest import mock
 from tests import ROOT  # noqa: F401
 from dbaradar.people import Directory, HrApiError, HrClient, SlackApiError, SlackClient
 from dbaradar.people.hr import normalize_hr
+from dbaradar.people.reading import korean_reading, reading, rule_reading
 from dbaradar.people.slack import custom_fields, normalize, photo_of, split_names, split_title, status_of
 from dbaradar.people.tenure import months_between, months_text, parse_date, tenure
 
@@ -299,6 +300,9 @@ class HrDirectoryTest(unittest.TestCase):
         alex = d.get("U3", live=False)[0]                                               # Slack 에만 있음
         self.assertEqual((alex["src_hr"], alex["guest"]), (False, True))
         self.assertEqual((ben["dept_role"], jimin["dept_role"], alex["dept_role"]), ("DB운영팀/팀원", "인프라운영팀/팀원", ""))
+        self.assertEqual((ben["name_en_ko"], ben["name_en_ko_src"]), ("벤", "dict"))
+        self.assertEqual((jimin["name_en_ko"], jimin["name_en_ko_label"]), ("지민", "한글 이름"))
+        self.assertIn("벤", [r["name_en_ko"] for r in d.people(q="벤")])                 # 한글 읽기로 검색
         self.slack.members[2]["profile"]["title"] = "DBA"                               # / 없는 Slack 직함 → 직책만
         d.sync()
         self.assertEqual(d.get("U3", live=False)[0]["dept_role"], "DBA")
@@ -385,6 +389,48 @@ class HrDirectoryTest(unittest.TestCase):
             self.assertEqual(d.sources, "HR")
             d2 = Directory({"people": {"hr": {"active_url": "https://x"}}}, self.tmp.name)
             self.assertFalse(d2.hr_on)                                                  # 토큰이 없으면 HR 도 꺼짐
+
+
+class ReadingTest(unittest.TestCase):
+    def test_korean_romanization(self):
+        cases = [("Jimin", "한지민", "지민"), ("Haneul", "김하늘", "하늘"), ("Seoyeon", "박서연", "서연"),
+                 ("Young", "김영", "영"), ("Kyung", "이경", "경"), ("Joon", "박준", "준"), ("Chulsoo", "김철수", "철수"),
+                 ("Hyun", "최현", "현"), ("Sunwoo", "남궁선우", "선우"), ("Minjun Choi", "최민준", "민준"),
+                 ("Ji-min", "한지민", "지민"), ("hanjimin", "한지민", "한지민")]
+        for en, ko, want in cases:
+            with self.subTest(en=en):
+                self.assertEqual(korean_reading(en, ko), want)
+        self.assertEqual(korean_reading("Ben", "이범용"), "")                       # 로마자 표기가 아님
+        self.assertEqual(korean_reading("Jimin", ""), "")
+
+    def test_order_and_sources(self):
+        self.assertEqual(reading("Ben", "이범용"), ("벤", "dict"))
+        self.assertEqual(reading("Jimin", "한지민"), ("지민", "korean"))
+        self.assertEqual(reading("Chris", "정우진"), ("크리스", "dict"))
+        self.assertEqual(reading("Kadin", "김철수"), ("케이딘", "rule"))
+        self.assertEqual(reading("Kadin", "김철수", {"KADIN": "케이든"}), ("케이든", "override"))  # 대소문자 무시
+        self.assertEqual(reading("Sean Kadin", ""), ("숀 케이딘", "rule"))             # 사전에 없는 낱말이 있으면 추정
+        self.assertEqual(reading("", "김철수"), ("", ""))
+        self.assertEqual(reading("홍길동", "홍길동"), ("", ""))
+
+    def test_rule_reading(self):
+        cases = {"Kaden": "케이던", "Jason": "제이슨", "Mike": "마이크", "Rick": "릭", "Bob": "봅", "Ella": "엘라",
+                 "Walter": "월터", "Shane": "셰인", "Hugo": "휴고", "Nolan": "놀런", "Jasper": "재스퍼", "Harvey": "하비",
+                 "Wesley": "웨슬리", "Quinn": "퀸", "Rex": "렉스", "Chase": "체이스", "Justin": "저스틴", "Luna": "루나"}
+        for en, want in cases.items():
+            with self.subTest(en=en):
+                self.assertEqual(rule_reading(en), want)
+
+    def test_rule_never_crashes(self):
+        import random
+        rnd = random.Random(7)
+        self.assertTrue(rule_reading("Kangin").endswith("인"))                      # ng + 모음 → 받침 ㅇ + 인
+        for w in ["ng", "Ngoc", "x", "qu", "sh", "wy", "yy", "eee", "rrr", "ll", "tchx", "Hong-gi", "Nguyen"]:
+            self.assertIsInstance(rule_reading(w), str, w)
+        for _ in range(3000):
+            w = "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(rnd.randint(1, 9)))
+            s = rule_reading(w)
+            self.assertTrue(all("가" <= ch <= "힣" for ch in s), (w, s))
 
 
 class DirectoryTest(unittest.TestCase):
@@ -616,10 +662,10 @@ class PeoplePageTest(unittest.TestCase):
     def test_paired_name_and_reading_shown(self):
         body = self.client.get("/people").get_data(as_text=True)
         self.assertIn(">정우진</a>", body)
-        self.assertIn('Chris <span class="muted small">(크리스)</span>', body)
+        self.assertIn('Chris <span class="muted small" title="Slack 이름 발음">(크리스)</span>', body)
         self.assertIn("정우진", self.client.get("/people?q=크리스").get_data(as_text=True))
         body = self.client.get("/people/view?id=U006").get_data(as_text=True)
-        self.assertIn("<th>영어 이름 (한글)</th><td>크리스</td>", body)
+        self.assertIn("<th>영어 이름 (한글)</th><td>크리스 <span class=\"muted small\">(Slack 이름 발음)", body)
         self.assertIn("<th>한글 이름</th><td>정우진</td>", body)
         self.assertIn("<th>부서/직책</th><td>DB운영팀/팀원</td>", body)
         self.assertIn('class="pp-photo" src="data:image/svg+xml,', body)
