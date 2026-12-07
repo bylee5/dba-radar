@@ -18,6 +18,8 @@
 <h1>임직원 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
 
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+{% if filt == 'guess' %}<p class="notice small">영어 이름의 한글 읽기를 철자 규칙으로 추정한 사람입니다. 틀린 읽기는 <code>config.yaml</code> 에
+  <code>people: {en_reading: {영어 이름: 한글}}</code> 로 지정하고 다시 시작하면 바뀝니다 (예: <code>en_reading: {Kadin: 케이든}</code>).</p>{% endif %}
 
 {% if not d.enabled %}
 <div class="notice">

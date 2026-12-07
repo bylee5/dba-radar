@@ -312,6 +312,7 @@ class HrDirectoryTest(unittest.TestCase):
         self.assertEqual([r["key"] for r in d.people(filt="nohr")], ["U3"])
         self.assertEqual([r["key"] for r in d.people(q="인프라운영팀")], ["hr:7"])
         self.assertIn(("noslack", "HR만"), d.filters)
+        self.assertEqual(d.filters[-2:], [("guess", "읽기 추정"), ("all", "전체")])
 
     def test_sorted_by_department_then_role(self):
         self.hr.rows = [hr_row(1, "a", "가팀원", "", "a@example.com", dept="B팀", pos="팀원"),
@@ -323,6 +324,22 @@ class HrDirectoryTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SLACK_BOT_TOKEN": ""}):
             d.sync()
             self.assertEqual([r["name_ko"] for r in d.people()], ["다팀원", "마그룹장", "나팀장", "가팀원", "라외부"])
+
+    def test_reading_guess_filter(self):
+        self.hr.rows = [hr_row(1, "a", "김철수", "Kadin", "a@example.com"),          # 사전에 없음 → 추정
+                        hr_row(2, "b", "이범용", "Ben", "b@example.com"),            # 사전
+                        hr_row(3, "c", "한지민", "Jimin", "c@example.com"),          # 한글 이름
+                        hr_row(4, "d", "박민수", "", "d@example.com")]               # 영어 이름 없음
+        conf = {"hr": {"active_url": "https://hr.example/active"}, "en_reading": {}}
+        with mock.patch.dict(os.environ, {"SLACK_BOT_TOKEN": ""}):
+            d = Directory({"people": conf}, self.tmp.name, hr_client_factory=lambda tok: self.hr, clock=lambda: self.now[0])
+            d.sync()
+            self.assertEqual([r["name_ko"] for r in d.people(filt="guess")], ["김철수"])
+            self.assertEqual(d.counts()["guess"], 1)
+            conf["en_reading"] = {"kadin": "케이든"}                                   # 직접 지정하면 추정에서 빠짐
+            d = Directory({"people": conf}, self.tmp.name, hr_client_factory=lambda tok: self.hr, clock=lambda: self.now[0])
+            self.assertEqual(d.people(filt="guess"), [])
+            self.assertEqual(d.get("hr:1", live=False)[0]["name_en_ko"], "케이든")
 
     def test_hr_join_leave(self):
         d = self.make()
@@ -643,6 +660,13 @@ class PeoplePageTest(unittest.TestCase):
         self.assertLess(db.index("김하늘"), db.index("정우진"))                                  # 팀장이 팀원보다 먼저
         self.assertEqual(body.count('<tr data-group="DB운영팀">'), 2)
         self.assertIn('data-fold-all="pp" data-v="close">부서만 보기', body)
+
+    def test_reading_guess_filter_page(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn('href="?f=guess" class="">읽기 추정 0</a>', body)
+        body = self.client.get("/people?f=guess").get_data(as_text=True)
+        self.assertIn("철자 규칙으로 추정한 사람입니다", body)
+        self.assertIn("찾는 사람이 없습니다", body)
 
     def test_hr_merge_shown(self):
         body = self.client.get("/people").get_data(as_text=True)

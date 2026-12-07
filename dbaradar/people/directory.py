@@ -33,7 +33,8 @@ MEETING = {"emojis": [":spiral_calendar_pad:", ":calendar:", ":date:", ":busts_i
            "keywords": ["회의", "미팅", "meeting", "in a meeting", "on a call", "통화"]}
 FILTERS = [("", "재직"), ("new", "신규 입사"), ("left", "퇴사(추정)"), ("vacation", "휴가"), ("meeting", "회의"),
            ("guest", "게스트"), ("all", "전체")]
-HR_FILTERS = [("noslack", "HR만"), ("nohr", "Slack만")]  # HR 을 켰을 때만: 메일이 안 맞아 한쪽에만 있는 사람
+HR_FILTERS = [("noslack", "HR만"), ("nohr", "Slack만")]
+GUESS_FILTER = ("guess", "읽기 추정")  # 영어 이름의 한글 읽기를 철자 규칙으로 추정한 사람 (확인 · 직접 지정용)  # HR 을 켰을 때만: 메일이 안 맞아 한쪽에만 있는 사람
 # 부서 안에서 이 순서로 (나머지는 그 뒤, 이름순)
 ROLE_ORDER = ["대표", "CEO", "CTO", "부사장", "전무", "상무", "이사", "실장", "그룹장", "센터장", "팀장", "파트장", "리더", "팀원"]
 MAX_HR_DROP = 0.3  # 한 번에 재직자 30% 넘게 사라지면 API 이상으로 보고 퇴사 처리하지 않음
@@ -132,7 +133,7 @@ class Directory:
 
     @property
     def filters(self) -> list:
-        return FILTERS[:-1] + (HR_FILTERS if self.hr_enabled else []) + FILTERS[-1:]
+        return FILTERS[:-1] + (HR_FILTERS if self.hr_enabled else []) + [GUESS_FILTER] + FILTERS[-1:]
 
     @property
     def sources(self) -> str:
@@ -392,6 +393,8 @@ class Directory:
                 rows = [r for r in rows if not r["src_slack"]]
             elif filt == "nohr":
                 rows = [r for r in rows if not r["src_hr"]]
+            elif filt == "guess":
+                rows = [r for r in rows if r["name_en_ko_src"] == "rule"]
         if q:
             words = q.lower().split()
             rows = [r for r in rows if all(w in self._haystack(r) for w in words)]
@@ -416,7 +419,8 @@ class Directory:
         act = [r for r in rows if not r["deleted"]]
         out = {"": len(act), "new": sum(r["new"] for r in act), "left": len(rows) - len(act),
                "vacation": sum(r["vacation"] for r in act), "meeting": sum(r["meeting"] for r in act),
-               "guest": sum(r["guest"] for r in act), "all": len(rows)}
+               "guest": sum(r["guest"] for r in act), "guess": sum(r["name_en_ko_src"] == "rule" for r in act),
+               "all": len(rows)}
         if self.hr_enabled:
             out.update({"noslack": sum(not r["src_slack"] for r in act), "nohr": sum(not r["src_hr"] for r in act)})
         return out
