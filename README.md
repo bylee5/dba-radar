@@ -14,7 +14,11 @@
 
 ## 빠른 시작
 
+저장소: <https://github.com/bylee5/dba-radar>
+
 ```powershell
+git clone https://github.com/bylee5/dba-radar.git
+cd dba-radar
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 
