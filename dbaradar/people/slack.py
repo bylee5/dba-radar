@@ -133,6 +133,23 @@ def split_names(*names) -> tuple[str, str]:
     return pko or ko, pen or en
 
 
+def split_title(title: str) -> tuple[str, str]:
+    """직함 "DB운영팀/팀원" → ("DB운영팀", "팀원"). 마지막 / 를 기준으로 나누고, / 가 없으면 부서 없이 직책만."""
+    title = (title or "").strip()
+    dept, sep, role = title.rpartition("/")
+    if sep and dept.strip() and role.strip():
+        return dept.strip(), role.strip()
+    return "", title
+
+
+def photo_of(profile: dict) -> str:
+    """프로필 사진 (큰 것부터)."""
+    for k in ("image_512", "image_192", "image_original", "image_72", "image_48"):
+        if profile.get(k):
+            return profile[k]
+    return ""
+
+
 def reading_of(profile: dict) -> str:
     """영어 이름의 한글 읽기 ("Ben" → "벤"): Slack 프로필의 이름 발음. 대명사 칸에 적은 경우도 한글 한 단어면 쓴다."""
     v = (profile.get("name_pronunciation") or "").strip()
@@ -181,7 +198,8 @@ def normalize(member: dict, team_id: str = "") -> dict:
         "guest": bool(member.get("is_restricted") or member.get("is_ultra_restricted")),
         "bot": bool(member.get("is_bot")) or member.get("id") == "USLACKBOT",
         "tz": member.get("tz") or "",
-        "avatar": p.get("image_48") or "",
+        "avatar": p.get("image_72") or p.get("image_48") or "",
+        "photo": photo_of(p),
         "status_raw": {"status_text": p.get("status_text"), "status_emoji": p.get("status_emoji"),
                        "status_expiration": p.get("status_expiration")},
         "fields": {},

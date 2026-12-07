@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import random
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 NOW = datetime.now(timezone.utc)
@@ -980,6 +981,15 @@ _SLACK_PEOPLE = [
      "본관 7층 A-20", False, False),
 ]
 _SLACK_READING = {"U006": "크리스"}  # 이름 발음 (name_pronunciation)
+_SLACK_PHOTO_BG = {"U001": "#3b82f6", "U002": "#10b981", "U003": "#a855f7", "U006": "#f59e0b"}  # 사진 없는 사람은 첫 글자로
+
+
+def _demo_photo(bg: str) -> str:
+    """데모용 사진: 사람 모양 SVG (외부 이미지 없이)."""
+    svg = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='{bg}'/>"
+           "<circle cx='50' cy='38' r='18' fill='#fff' fill-opacity='.85'/>"
+           "<path d='M14 100c4-22 18-32 36-32s32 10 36 32z' fill='#fff' fill-opacity='.85'/></svg>")
+    return "data:image/svg+xml," + urllib.parse.quote(svg)
 
 
 class FakeSlack:
@@ -993,6 +1003,8 @@ class FakeSlack:
         sid, real, disp, mail, title, phone, st, emo, ldap, seat, _, _ = row
         return {"real_name": real, "display_name": disp, "email": mail, "title": title, "phone": phone,
                 "name_pronunciation": _SLACK_READING.get(sid, ""),
+                **({"image_72": _demo_photo(_SLACK_PHOTO_BG[sid]), "image_512": _demo_photo(_SLACK_PHOTO_BG[sid])}
+                   if sid in _SLACK_PHOTO_BG else {}),
                 "status_text": st, "status_emoji": emo, "status_expiration": 0,
                 "fields": {"Xf01": {"value": ldap}, "Xf02": {"value": seat}, "Xf03": {"value": f"7{sid[-3:]}"}}}
 

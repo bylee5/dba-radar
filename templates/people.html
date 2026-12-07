@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import toolbar %}
+{% from "_macros.html" import toolbar, face %}
 {% block title %}사람 찾기{% endblock %}
 {% macro status_cell(r) -%}
   {%- if r.deleted %}<span class="badge off">퇴사(추정)</span>
@@ -49,11 +49,11 @@
 {{ toolbar('pp', '표 안에서 검색...') }}
 <div class="scroll">
 <table class="grid sortable" id="pp">
-  <thead><tr><th>이름</th><th>영어 이름</th><th>LDAP</th><th>메일</th><th>전화</th><th>자리</th><th>직함</th><th>상태</th><th>Slack</th></tr></thead>
+  <thead><tr><th>이름</th><th>영어 이름</th><th>LDAP</th><th>메일</th><th>전화</th><th>자리</th><th>부서</th><th>직책</th><th>상태</th><th>Slack</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
-    <td><a href="{{ url_for('person', id=r.slack_id) }}">{{ r.name_ko or r.display_name or r.name_en or r.slack_id }}</a>
+    <td class="nowrap">{{ face(r, 'pp-thumb') }} <a href="{{ url_for('person', id=r.slack_id) }}">{{ r.name_ko or r.display_name or r.name_en or r.slack_id }}</a>
       {% if r.new %} <span class="badge ok" title="최근 {{ d.new_days }}일 안에 처음 나타남">신규</span>{% endif %}
       {% if r.guest %} <span class="badge off" title="Slack 게스트 (외부 협력사 등)">게스트</span>{% endif %}</td>
     <td>{{ r.name_en }}{% if r.name_en_ko %} <span class="muted small">({{ r.name_en_ko }})</span>{% endif %}</td>
@@ -61,12 +61,13 @@
     <td class="mono">{% if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
     <td class="mono">{{ r.phone }}</td>
     <td>{{ r.seat }}</td>
-    <td class="small">{{ r.title }}</td>
+    <td class="small">{{ r.dept }}</td>
+    <td class="small">{{ r.role }}</td>
     <td>{{ status_cell(r) }}</td>
     <td>{% if r.dm_app and not r.deleted %}<a href="{{ r.dm_app }}" title="Slack 앱에서 DM 열기">DM</a> · <a href="{{ r.dm_web }}" target="_blank" rel="noopener" class="small" title="브라우저에서 열기">웹</a>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="9" class="muted">{{ '찾는 사람이 없습니다' if d.state.synced_at else '아직 Slack 에서 받은 목록이 없습니다' }}</td></tr>
+  <tr><td colspan="10" class="muted">{{ '찾는 사람이 없습니다' if d.state.synced_at else '아직 Slack 에서 받은 목록이 없습니다' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

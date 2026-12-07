@@ -18,7 +18,7 @@ import os
 import threading
 import time
 
-from .slack import SlackApiError, SlackClient, custom_fields, normalize, status_of
+from .slack import SlackApiError, SlackClient, custom_fields, normalize, split_title, status_of
 
 VACATION = {"emojis": [":palm_tree:", ":beach_with_umbrella:", ":desert_island:", ":airplane:", ":face_with_thermometer:"],
             "keywords": ["휴가", "연차", "반차", "병가", "vacation", "out of office", "ooo", "pto", "off"]}
@@ -207,7 +207,8 @@ class Directory:
             ldap, ldap_guess = p["email"].split("@")[0], True
         team, sid = p.get("team_id", ""), p.get("slack_id", "")
         fs = p.get("first_seen")
-        return {**p, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
+        dept, role = split_title(p.get("title", ""))
+        return {**p, "dept": dept, "role": role, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
                 "name_en_ko": fields.get("name_en_ko") or p.get("name_en_ko", ""),
                 "phone": fields.get("phone") or p.get("phone", ""), "extra": {k: v for k, v in fields.items()
                                                                             if k not in ("ldap", "seat", "phone", "name_en_ko")},
@@ -238,6 +239,7 @@ class Directory:
     @staticmethod
     def _haystack(r: dict) -> str:
         return " ".join(str(x) for x in (r["name_ko"], r["name_en"], r.get("name_en_ko", ""), r["display_name"], r["email"], r["ldap"], r["title"],
+                                         r["dept"], r["role"],
                                          r["phone"], r["seat"], r["slack_id"], *r["extra"].values())).lower()
 
     def counts(self) -> dict:

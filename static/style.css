@@ -476,3 +476,12 @@ label.opt { display: inline-flex; gap: 4px; align-items: center; margin-right: 1
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 table.policy tr.st-info td:first-child { border-left: 3px solid var(--accent); }
 table.policy tr.st-off td { color: var(--muted); }
+
+/* 사람 찾기: 사진 */
+.pp-thumb { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; vertical-align: middle; }
+.pp-card { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.pp-photo { width: 160px; height: 160px; border-radius: 12px; object-fit: cover; flex: none; background: var(--panel); }
+.pp-initial { display: inline-flex; align-items: center; justify-content: center; background: var(--line); color: var(--muted);
+  font-weight: 600; }
+span.pp-thumb.pp-initial { font-size: 11px; }
+span.pp-photo.pp-initial { font-size: 56px; }

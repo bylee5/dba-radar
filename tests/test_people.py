@@ -8,7 +8,7 @@ from unittest import mock
 
 from tests import ROOT  # noqa: F401
 from dbaradar.people import Directory, SlackApiError, SlackClient
-from dbaradar.people.slack import custom_fields, normalize, split_names, status_of
+from dbaradar.people.slack import custom_fields, normalize, photo_of, split_names, split_title, status_of
 
 LABELS = {"F1": "LDAP", "F2": "자리"}
 
@@ -106,6 +106,20 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(split_names("Alex (contractor)"), ("", "Alex (contractor)"))
         p = normalize(member("U6", "Chris(정우진)", "Chris(정우진)", "c@example.com"))
         self.assertEqual((p["name_ko"], p["name_en"], p["display_name"]), ("정우진", "Chris", "Chris(정우진)"))
+
+    def test_split_title(self):
+        self.assertEqual(split_title("DB운영팀/팀원"), ("DB운영팀", "팀원"))
+        self.assertEqual(split_title(" 플랫폼실 / DB운영팀 / 팀장 "), ("플랫폼실 / DB운영팀", "팀장"))  # 마지막 / 기준
+        self.assertEqual(split_title("DBA"), ("", "DBA"))
+        self.assertEqual(split_title("DB운영팀/"), ("", "DB운영팀/"))
+        self.assertEqual(split_title(None), ("", ""))
+
+    def test_photo(self):
+        self.assertEqual(photo_of({"image_48": "s", "image_192": "m", "image_512": "l"}), "l")
+        self.assertEqual(photo_of({"image_48": "s"}), "s")
+        self.assertEqual(photo_of({}), "")
+        p = normalize(member("U1", "김하늘", image_48="s", image_72="t", image_512="l"))
+        self.assertEqual((p["avatar"], p["photo"]), ("t", "l"))
 
     def test_english_name_reading(self):
         m = member("U6", "Chris(정우진)", "", "c@example.com")
@@ -300,6 +314,19 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people/view?id=U006").get_data(as_text=True)
         self.assertIn("<th>영어 이름 (한글)</th><td>크리스</td>", body)
         self.assertIn("<th>한글 이름</th><td>정우진</td>", body)
+        self.assertIn("<th>부서</th><td>DB운영팀</td>", body)
+        self.assertIn("<th>직책</th><td>팀원</td>", body)
+        self.assertIn('class="pp-photo" src="data:image/svg+xml,', body)
+
+    def test_list_dept_role_and_photos(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn("<th>부서</th><th>직책</th>", body)
+        self.assertRegex(body, r'<td class="small">DB운영팀</td>\s*<td class="small">팀원</td>')
+        self.assertIn('class="pp-thumb" src="data:image/svg+xml,', body)
+        self.assertIn('<span class="pp-thumb pp-initial" aria-hidden="true">A</span>', body)  # 사진 없으면 첫 글자
+        self.assertIn("정우진", self.client.get("/people?q=DB운영팀").get_data(as_text=True))
+        body = self.client.get("/people/view?id=U005").get_data(as_text=True)
+        self.assertIn('<span class="pp-photo pp-initial" aria-hidden="true">A</span>', body)
 
     def test_sync_needs_csrf(self):
         self.assertEqual(self.client.post("/people/sync").status_code, 400)

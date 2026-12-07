@@ -97,3 +97,10 @@
   <span class="ar-left"></span></span>
 {%- endif %}
 {%- endmacro %}
+
+{# 사람 사진 (없으면 이름 첫 글자) — cls: pp-thumb(목록) · pp-photo(상세) #}
+{% macro face(r, cls) -%}
+  {%- set nm = r.name_ko or r.name_en or r.display_name or '?' -%}
+  {%- if r.photo or r.avatar %}<img class="{{ cls }}" src="{{ r.avatar if cls == 'pp-thumb' and r.avatar else (r.photo or r.avatar) }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+  {%- else %}<span class="{{ cls }} pp-initial" aria-hidden="true">{{ nm[:1] }}</span>{% endif %}
+{%- endmacro %}

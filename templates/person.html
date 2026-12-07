@@ -1,14 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ p.name_ko or p.name_en or p.slack_id }} · 사람 찾기{% endblock %}
+{% from "_macros.html" import face %}
 {% block content %}
 <p class="small"><a href="{{ url_for('people') }}">← 사람 찾기</a></p>
-<h1>{% if p.avatar %}<img src="{{ p.avatar }}" alt="" width="32" height="32" style="vertical-align:middle;border-radius:6px"> {% endif %}{{ p.name_ko or p.display_name or p.name_en or p.slack_id }}
+<h1>{{ p.name_ko or p.display_name or p.name_en or p.slack_id }}
   {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}){% endif %}</span>{% endif %}
   {% if p.deleted %}<span class="badge off">퇴사(추정)</span>{% endif %}
   {% if p.new %}<span class="badge ok">신규</span>{% endif %}
   {% if p.guest %}<span class="badge off">게스트</span>{% endif %}</h1>
 {% if err %}<p class="notice bad">지금 상태를 Slack 에서 읽지 못했습니다 — {{ err }} (마지막으로 받은 값을 보여 줍니다)</p>{% endif %}
 
+<div class="pp-card">
+{{ face(p, 'pp-photo') }}
 <table class="kv">
   <tr><th>LDAP</th><td class="mono">{{ p.ldap or '-' }}{% if p.ldap_guess %} <span class="muted small">(메일 주소 앞부분)</span>{% endif %}</td></tr>
   <tr><th>메일</th><td class="mono">{% if p.email %}<a href="mailto:{{ p.email }}">{{ p.email }}</a>{% else %}-{% endif %}</td></tr>
@@ -16,7 +19,8 @@
   <tr><th>영어 이름</th><td>{{ p.name_en or '-' }}</td></tr>
   <tr><th>영어 이름 (한글)</th><td>{{ p.name_en_ko or '-' }}</td></tr>
   <tr><th>Slack 표시 이름</th><td>{{ p.display_name or '-' }}</td></tr>
-  <tr><th>직함</th><td>{{ p.title or '-' }}</td></tr>
+  <tr><th>부서</th><td>{{ p.dept or '-' }}</td></tr>
+  <tr><th>직책</th><td>{{ p.role or '-' }}</td></tr>
   <tr><th>전화</th><td class="mono">{{ p.phone or '-' }}</td></tr>
   <tr><th>자리</th><td>{{ p.seat or '-' }}</td></tr>
   {% for k, v in p.extra.items() %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
@@ -31,6 +35,7 @@
   {% if p.left_at %}<tr><th>비활성 확인</th><td>{{ p.left_at|dt_epoch }}</td></tr>{% endif %}
   <tr><th>Slack ID</th><td class="mono small">{{ p.slack_id }}{% if p.tz %} · {{ p.tz }}{% endif %}</td></tr>
 </table>
+</div>
 <p class="muted small">상태 · 접속은 이 화면을 열 때 Slack 에서 다시 읽습니다 (2분 캐시). 휴가 · 회의는 Slack 상태로 추정한 값입니다.</p>
 
 {% if hist %}
