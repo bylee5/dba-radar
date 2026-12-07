@@ -377,7 +377,11 @@ class Directory:
         return row
 
     def _rows(self) -> list[dict]:
-        return [self.view(p, h) for p, h in self._pairs()]
+        """목록용. HR 을 받은 뒤에는 HR 에 없는 비활성 Slack 계정(예전 퇴사자 · 게스트 · 공용 계정)은 뺀다 —
+        퇴사는 HR 기준으로만 센다. 상세 보기(get)로는 그대로 열 수 있다."""
+        hide_slack_deleted = self.hr_enabled and bool(self.state.get("hr_synced_at"))
+        return [self.view(p, h) for p, h in self._pairs()
+                if not (hide_slack_deleted and h is None and p and p.get("deleted"))]
 
     def people(self, q: str = "", filt: str = "") -> list[dict]:
         rows = self._rows()

@@ -307,7 +307,9 @@ class HrDirectoryTest(unittest.TestCase):
         d.sync()
         self.assertEqual(d.get("U3", live=False)[0]["dept_role"], "DBA")
         c = d.counts()
-        self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"]), (14, 11, 1, 1))
+        self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"]), (14, 11, 1, 0))     # U9: HR 에 없는 비활성 Slack 계정
+        self.assertNotIn("U9", [r["key"] for r in d.people(filt="all")])                 # 목록에서 빠짐
+        self.assertTrue(d.get("U9", live=False)[0]["deleted"])                           # 상세 보기는 그대로
         self.assertEqual([r["key"] for r in d.people(filt="noslack", q="한지민")], ["hr:7"])
         self.assertEqual([r["key"] for r in d.people(filt="nohr")], ["U3"])
         self.assertEqual([r["key"] for r in d.people(q="인프라운영팀")], ["hr:7"])
@@ -351,6 +353,7 @@ class HrDirectoryTest(unittest.TestCase):
         self.assertEqual((r["hr"]["joined"], r["hr"]["left"]), (1, 1))
         ben = d.get("U1", live=False)[0]                                                # Slack 은 아직 활성이어도 HR 기준 퇴사
         self.assertTrue(ben["deleted"])
+        self.assertEqual([r["key"] for r in d.people(filt="left")], ["U1"])               # HR 퇴사자만 퇴사로 셈
         self.assertEqual(ben["leave_src"], "HR 재직 목록에서 빠짐 (추정)")
         self.assertEqual(ben["dm_app"], "slack://user?team=T1&id=U1")                   # Slack 계정은 살아 있으니 DM 가능
         new = d.get("hr:8", live=False)[0]
@@ -622,9 +625,12 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people").get_data(as_text=True)
         for s in ("김하늘", "Haneul", "haneul.kim", "본관 7층 A-12", "slack://user?team=T0DEMO&amp;id=U001", "🌴 휴가", "📅 회의"):
             self.assertIn(s, body)
-        self.assertNotIn("최민준", body)                                       # 비활성 = 퇴사(추정) 탭에만
+        self.assertNotIn("최민준", body)                                       # 비활성 Slack 계정
         self.assertNotIn("dba-radar", body)                                    # 봇 제외
-        self.assertIn("최민준", self.client.get("/people?f=left").get_data(as_text=True))
+        left = self.client.get("/people?f=left").get_data(as_text=True)          # HR 에 없는 비활성 Slack 계정은 퇴사에서도 빠짐
+        self.assertNotIn("최민준", left)
+        self.assertIn('href="?f=left" class="on">퇴사(추정) 0</a>', left)
+        self.assertEqual(self.client.get("/people/view?id=U004").status_code, 200)  # 상세 보기는 그대로
         body = self.client.get("/people?q=seoyeon").get_data(as_text=True)
         self.assertIn("박서연", body)
         self.assertNotIn("이도윤", body)
