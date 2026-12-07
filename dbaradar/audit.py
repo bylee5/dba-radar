@@ -19,6 +19,8 @@ SECRET_KEYS = ("csrf", "token", "secret", "password", "passwd", "webhook")
 SECRET_SUFFIXES = ("url", "_key")
 MAX_VALUE = 200   # 폼 값 한 개당 남기는 최대 글자 수
 MAX_FIELD = 2000  # 기록 한 건의 폼 요약 최대 글자 수
+# 기록하지 않는 주소 (앞부분 일치): 정적 파일, 화면이 불러오는 데이터 API · 접속 검사 에이전트
+EXCLUDE = ("/static/", "/api/")
 PURGE_EVERY = 3600  # 오래된 기록 정리 주기(초)
 COLUMNS = ["id", "at", "ip", "method", "path", "endpoint", "status", "ms", "form", "agent"]
 
@@ -42,7 +44,7 @@ def mask_form(form) -> str:
 
 class AuditLog:
     def __init__(self, path: str, retention_days: int = RETENTION_DAYS, enabled: bool = True,
-                 trust_proxy: bool = False, exclude: tuple[str, ...] = ("/static/",)):
+                 trust_proxy: bool = False, exclude: tuple[str, ...] = EXCLUDE):
         self.path = path
         self.retention_days = max(1, int(retention_days or RETENTION_DAYS))
         self.enabled = enabled
@@ -67,7 +69,7 @@ class AuditLog:
     def from_config(cls, cfg: dict, default_path: str) -> "AuditLog":
         a = cfg.get("audit") or {}
         return cls(a.get("db_path") or default_path, a.get("retention_days", RETENTION_DAYS),
-                   a.get("enabled", True), bool(a.get("trust_proxy")), tuple(a.get("exclude") or ("/static/",)))
+                   a.get("enabled", True), bool(a.get("trust_proxy")), tuple(a.get("exclude") or EXCLUDE))
 
     def _conn(self):
         c = sqlite3.connect(self.path, timeout=30)

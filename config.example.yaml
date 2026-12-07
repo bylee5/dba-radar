@@ -215,7 +215,7 @@ checks:                         # 권장사항 > 자체 점검 기준
 #   db_path: data/audit.db
 #   retention_days: 180         # 보관 기간 (지난 기록은 자동 삭제)
 #   trust_proxy: false          # 앞단 프록시 · 로드밸런서 뒤라면 true: X-Forwarded-For 의 첫 주소를 IP 로 기록
-#   exclude: [/static/]         # 기록하지 않을 주소 (앞부분 일치)
+#   exclude: [/static/, /api/]  # 기록하지 않을 주소 (앞부분 일치, 기본: 정적 파일 · 데이터 API)
 
 # people:                       # 사람 찾기 (Slack 프로필) — 권한: users:read · users:read.email · users.profile:read
 #   slack:

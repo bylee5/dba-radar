@@ -106,13 +106,17 @@ class AuditLogTest(unittest.TestCase):
     def test_skip_excluded_prefixes(self):
         a = AuditLog(self.path)
         self.assertTrue(a.skip("/static/style.css"))
+        self.assertTrue(a.skip("/api/metrics"))
+        self.assertTrue(a.skip("/api/netcheck/results"))
         self.assertFalse(a.skip("/inventory"))
+        self.assertFalse(a.skip("/apis"))  # 앞부분이 '/api/' 인 주소만
 
     def test_from_config(self):
         a = AuditLog.from_config({"audit": {"retention_days": 30, "trust_proxy": True, "exclude": ["/api/"]}}, self.path)
         self.assertEqual((a.retention_days, a.trust_proxy, a.exclude), (30, True, ("/api/",)))
         d = AuditLog.from_config({}, self.path)
         self.assertEqual((d.retention_days, d.trust_proxy, d.enabled, d.path), (180, False, True, self.path))
+        self.assertEqual(d.exclude, ("/static/", "/api/"))
 
     def test_db_error_does_not_raise(self):
         a = AuditLog(self.path)
@@ -165,6 +169,14 @@ class AuditPageTest(unittest.TestCase):
     def test_static_not_recorded(self):
         self.client.get("/static/style.css").close()
         self.assertEqual(self.core.AUDIT.query(), [])
+
+    def test_api_not_recorded(self):
+        self.client.get("/api/metrics?key=x")
+        self.client.get("/api/db-log-errors")
+        self.client.get("/api/netcheck/targets")
+        self.assertEqual(self.core.AUDIT.query(), [])
+        self.client.get("/inventory")
+        self.assertEqual([r["path"] for r in self.core.AUDIT.query()], ["/inventory"])
 
     def test_post_form_recorded_with_csrf_hidden(self):
         self.client.post("/refresh", data={"next": "/inventory", "csrf": "SECRET-CSRF"})
