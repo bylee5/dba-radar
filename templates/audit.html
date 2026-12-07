@@ -2,13 +2,15 @@
 {% from "_macros.html" import toolbar %}
 {% block title %}감사 로그{% endblock %}
 {% block content %}
-<h1>감사 로그 <span class="muted small">접속 IP 기준 · 조회(GET) · 변경(POST) · 보관 {{ a.retention_days }}일</span></h1>
+<h1>감사 로그 <span class="muted small">접속 IP 기준 · 조회(GET) · 변경(POST) · 보관 {{ a.retention_days }}일 (인증 실패 {{ a.denied_retention_days }}일)</span></h1>
 
 {% if not a.enabled %}
 <p class="notice">감사 로그가 꺼져 있습니다 (<code>config.yaml</code> 의 <code>audit.enabled: false</code>).</p>
 {% else %}
 {% if a.error %}<p class="notice bad">마지막 기록 실패: {{ a.error }}</p>{% endif %}
-{% if not a.trust_proxy %}<p class="muted small">IP 는 서버에 직접 접속한 주소입니다. 앞단에 프록시 · 로드밸런서가 있으면 <code>audit.trust_proxy: true</code> 로 <code>X-Forwarded-For</code> 의 주소를 남기세요.</p>{% endif %}
+{% if not a.trust_proxy %}<p class="muted small">IP 는 서버에 직접 접속한 주소입니다. 앞단에 프록시 · 로드밸런서가 있으면 <code>audit.trusted_proxies: 1</code>(프록시 수)로 <code>X-Forwarded-For</code> 의 주소를 남기세요.</p>
+{% else %}<p class="muted small">IP: <code>X-Forwarded-For</code> 의 오른쪽에서 {{ a.trust_proxy }}번째 주소 (앞단 프록시 {{ a.trust_proxy }}개 기준).</p>{% endif %}
+<p class="muted small">같은 IP 의 인증 실패(401)가 {{ a.denied_group_seconds // 60 }}분 안에 이어지면 한 줄로 묶고 횟수(×N)로 표시합니다.</p>
 
 <form method="get" class="toolbar" style="gap:8px;flex-wrap:wrap">
   <span class="seg">{% for v, t in days_opts %}<a href="?{{ qs(days=v) }}" class="{{ 'on' if p.days == v }}">{{ t }}</a>{% endfor %}</span>
@@ -49,11 +51,11 @@
   <tbody>
   {% for r in rows %}
   <tr>
-    <td class="mono nowrap">{{ fmt_at(r.at) }}</td>
+    <td class="mono nowrap">{{ fmt_at(r.at) }}{% if r.count > 1 %}<br><span class="muted small">~ {{ fmt_at(r.last_at) }}</span>{% endif %}</td>
     <td class="mono"><a href="?{{ qs(ip=r.ip) }}">{{ r.ip }}</a></td>
     <td>{% if r.method == 'GET' %}조회{% else %}<span class="badge warn">{{ '변경' if r.method == 'POST' else r.method }}</span>{% endif %}</td>
     <td class="mono small" style="word-break:break-all">{{ r.path }}</td>
-    <td>{% if r.status in (401, 403) %}<span class="badge bad">{{ r.status }}</span>{% elif r.status >= 400 %}<span class="badge warn">{{ r.status }}</span>{% else %}{{ r.status }}{% endif %}</td>
+    <td>{% if r.status in (401, 403) %}<span class="badge bad">{{ r.status }}</span>{% if r.count > 1 %} <b title="이어진 인증 실패 횟수">×{{ r.count }}</b>{% endif %}{% elif r.status >= 400 %}<span class="badge warn">{{ r.status }}</span>{% else %}{{ r.status }}{% endif %}</td>
     <td>{{ r.ms if r.ms is not none else '' }}</td>
     <td class="small" style="word-break:break-all">{{ r.form }}</td>
     <td class="muted small" title="{{ r.agent }}">{{ r.agent|truncate(40, True) }}</td>

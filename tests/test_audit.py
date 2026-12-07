@@ -8,7 +8,11 @@ from unittest import mock
 from werkzeug.datastructures import MultiDict
 
 from tests import ROOT  # noqa: F401
-from dbaradar.audit import AuditLog, mask_form
+import csv
+import io
+
+from dbaradar.audit import AuditLog, forwarded_ip, mask_form
+from dbaradar.web.views.audit import csv_cell
 
 
 class MaskFormTest(unittest.TestCase):
@@ -91,9 +95,65 @@ class AuditLogTest(unittest.TestCase):
     def test_client_ip_ignores_forwarded_for_unless_trusted(self):
         self.assertEqual(AuditLog(self.path).client_ip("10.0.0.9", "1.2.3.4"), "10.0.0.9")
         t = AuditLog(self.path, trust_proxy=True)
-        self.assertEqual(t.client_ip("10.0.0.9", "1.2.3.4, 10.0.0.9"), "1.2.3.4")
+        self.assertEqual(t.client_ip("172.16.0.1", "10.0.0.9"), "10.0.0.9")         # 프록시가 붙인 실제 주소
         self.assertEqual(t.client_ip("10.0.0.9", ""), "10.0.0.9")
         self.assertEqual(t.client_ip(None, None), "-")
+
+    def test_forwarded_for_spoofing_uses_rightmost(self):
+        # 클라이언트가 가짜 주소(1.2.3.4)를 넣어 보내면 프록시는 그 뒤에 실제 주소(10.0.0.9)를 덧붙인다
+        t = AuditLog(self.path, trust_proxy=True)
+        self.assertEqual(t.client_ip("172.16.0.1", "1.2.3.4, 10.0.0.9"), "10.0.0.9")
+        self.assertEqual(forwarded_ip("lb", "1.2.3.4, 10.0.0.9, 172.16.0.2", 2), "10.0.0.9")   # 프록시 2단
+        self.assertEqual(forwarded_ip("lb", "10.0.0.9", 2), "lb")                    # 주소가 모자람 → 직접 접속 주소
+        self.assertEqual(forwarded_ip("lb", " , 10.0.0.9 ,", 1), "10.0.0.9")
+        self.assertEqual(forwarded_ip("lb", "1.2.3.4", 0), "lb")
+
+    def test_denied_grouped_per_ip(self):
+        a = AuditLog(self.path)
+        now = time.time()
+        for i in range(50):                                                          # 같은 IP 의 401 50번 → 한 줄
+            a.record("6.6.6.6", "GET", f"/x{i}", None, 401, at=now + i)
+        a.record("7.7.7.7", "GET", "/", None, 401, at=now + 1)
+        a.record("6.6.6.6", "GET", "/", None, 200, at=now + 60)                     # 정상 요청은 묶지 않음
+        a.record("6.6.6.6", "GET", "/late", None, 401, at=now + 49 + 601)           # 10분 넘게 끊겼다 다시 → 새 줄
+        rows = a.query(status="denied")
+        self.assertEqual(sorted((r["ip"], r["count"]) for r in rows), [("6.6.6.6", 1), ("6.6.6.6", 50), ("7.7.7.7", 1)])
+        grouped = next(r for r in rows if r["count"] == 50)
+        self.assertEqual((grouped["path"], grouped["last_at"]), ("/x0", now + 49))
+        sm = a.summary()
+        self.assertEqual((sm["total"], sm["denied"], sm["error"]), (53, 52, 52))     # 횟수만큼 셈
+        self.assertEqual(sm["ips"][0]["n"], 52)
+
+    def test_denied_track_memory_bounded(self):
+        a = AuditLog(self.path)
+        with mock.patch("dbaradar.audit.DENIED_TRACK_MAX", 5):
+            for i in range(20):
+                a.record(f"10.0.0.{i}", "GET", "/", None, 401)
+        self.assertLessEqual(len(a._denied), 5)
+
+    def test_denied_shorter_retention(self):
+        a = AuditLog(self.path, retention_days=180, denied_retention_days=30)
+        now = time.time()
+        a.record("1.1.1.1", "GET", "/old-denied", None, 401, at=now - 31 * 86400)
+        a.record("1.1.1.2", "GET", "/new-denied", None, 401, at=now - 29 * 86400)
+        a.record("1.1.1.1", "GET", "/old-ok", None, 200, at=now - 31 * 86400)
+        self.assertEqual(a.purge(now), 1)
+        self.assertEqual(sorted(r["path"] for r in a.query()), ["/new-denied", "/old-ok"])
+        self.assertEqual(AuditLog(self.path, retention_days=7, denied_retention_days=30).denied_retention_days, 7)
+
+    def test_old_db_gets_new_columns(self):
+        import sqlite3
+        os.makedirs(os.path.dirname(self.path))
+        c = sqlite3.connect(self.path)
+        c.execute("CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, ip TEXT, method TEXT, path TEXT, "
+                  "endpoint TEXT, status INTEGER, ms INTEGER, form TEXT, agent TEXT)")
+        c.execute("INSERT INTO audit (at, ip, method, path, endpoint, status) VALUES (?, '1.1.1.1', 'GET', '/', '', 200)",
+                  (time.time(),))
+        c.commit()
+        c.close()
+        a = AuditLog(self.path)
+        self.assertEqual([(r["count"], r["path"]) for r in a.query()], [(1, "/")])
+        self.assertEqual(a.summary()["total"], 1)
 
     def test_disabled_writes_nothing(self):
         a = AuditLog(self.path, enabled=False)
@@ -107,15 +167,19 @@ class AuditLogTest(unittest.TestCase):
         a = AuditLog(self.path)
         self.assertTrue(a.skip("/static/style.css"))
         self.assertTrue(a.skip("/api/metrics"))
-        self.assertTrue(a.skip("/api/netcheck/results"))
+        self.assertTrue(a.skip("/api/netcheck/targets", "GET"))
+        self.assertFalse(a.skip("/api/netcheck/results", "POST"))  # 제외 주소라도 변경 요청은 기록
+        self.assertTrue(a.skip("/api/netcheck/results", "HEAD"))
         self.assertFalse(a.skip("/inventory"))
         self.assertFalse(a.skip("/apis"))  # 앞부분이 '/api/' 인 주소만
 
     def test_from_config(self):
         a = AuditLog.from_config({"audit": {"retention_days": 30, "trust_proxy": True, "exclude": ["/api/"]}}, self.path)
-        self.assertEqual((a.retention_days, a.trust_proxy, a.exclude), (30, True, ("/api/",)))
+        self.assertEqual((a.retention_days, a.trust_proxy, a.exclude), (30, 1, ("/api/",)))
+        self.assertEqual(AuditLog.from_config({"audit": {"trusted_proxies": 2}}, self.path).trust_proxy, 2)
         d = AuditLog.from_config({}, self.path)
-        self.assertEqual((d.retention_days, d.trust_proxy, d.enabled, d.path), (180, False, True, self.path))
+        self.assertEqual((d.retention_days, d.trust_proxy, d.enabled, d.path), (180, 0, True, self.path))
+        self.assertEqual(d.denied_retention_days, 30)
         self.assertEqual(d.exclude, ("/static/", "/api/"))
 
     def test_db_error_does_not_raise(self):
@@ -169,6 +233,45 @@ class AuditPageTest(unittest.TestCase):
     def test_static_not_recorded(self):
         self.client.get("/static/style.css").close()
         self.assertEqual(self.core.AUDIT.query(), [])
+
+    def test_api_write_recorded(self):
+        self.client.post("/api/netcheck/results", json={"agent": "x", "results": []},
+                         environ_base={"REMOTE_ADDR": "10.4.4.4"})
+        rows = self.core.AUDIT.query()
+        self.assertEqual([(r["path"], r["ip"]) for r in rows], [("/api/netcheck/results", "10.4.4.4")])
+
+    def test_forwarded_for_rightmost_when_trusted(self):
+        saved = self.core.AUDIT.trust_proxy
+        self.core.AUDIT.trust_proxy = 1
+        try:
+            self.client.get("/", environ_base={"REMOTE_ADDR": "172.16.0.1"},
+                            headers={"X-Forwarded-For": "1.2.3.4, 10.0.0.9"})
+        finally:
+            self.core.AUDIT.trust_proxy = saved
+        self.assertEqual(self.core.AUDIT.query()[0]["ip"], "10.0.0.9")
+
+    def test_repeated_auth_failures_one_row(self):
+        with mock.patch.dict(os.environ, {"DBARADAR_BASIC_AUTH": "u:p"}):
+            for _ in range(5):
+                self.client.get("/", environ_base={"REMOTE_ADDR": "10.6.6.6"})
+        rows = self.core.AUDIT.query()
+        self.assertEqual([(r["status"], r["count"]) for r in rows], [(401, 5)])
+        self.assertIn("×5", self.client.get("/audit").get_data(as_text=True))
+
+    def test_csv_formula_cells_escaped(self):
+        with mock.patch.dict(os.environ, {"DBARADAR_BASIC_AUTH": "u:p"}):
+            self.client.get("/?=1+1", headers={"User-Agent": '=HYPERLINK("http://evil.example","x")'})
+            r = self.client.get("/audit.csv", headers={"Authorization": "Basic dTpw"})
+        rows = list(csv.reader(io.StringIO(r.get_data(as_text=True).lstrip("\ufeff"))))
+        bad = next(x for x in rows[1:] if x[7] == "401")
+        self.assertEqual(bad[-1], "'=HYPERLINK(\"http://evil.example\",\"x\")")
+        for cell in rows[1] + bad:
+            self.assertFalse(cell.startswith(("=", "+", "@")), cell)
+
+    def test_csv_cell(self):
+        for v, want in (("=1+1", "'=1+1"), ("+x", "'+x"), ("-2", "'-2"), ("@SUM", "'@SUM"), ("\tx", "'\tx"),
+                        ("/inventory", "/inventory"), (None, ""), (5, "5")):
+            self.assertEqual(csv_cell(v), want)
 
     def test_api_not_recorded(self):
         self.client.get("/api/metrics?key=x")
@@ -232,8 +335,8 @@ class AuditPageTest(unittest.TestCase):
         self.assertIn("text/csv", r.headers["Content-Type"])
         self.assertIn("attachment", r.headers["Content-Disposition"])
         text = r.get_data(as_text=True)
-        self.assertTrue(text.startswith("﻿시각,IP"))
-        self.assertIn("10.7.7.7,POST,/refresh", text)
+        self.assertTrue(text.startswith("\ufeff시각,마지막 시각,횟수,IP"))
+        self.assertIn(",1,10.7.7.7,POST,/refresh", text)
         self.assertNotIn("zzz", text)
         self.assertNotIn("/audit.csv", text.split("\n", 2)[1])  # POST 만 — 이 CSV 요청 자체(GET)는 없음
 

@@ -22,7 +22,7 @@ def audit_start():
 @app.after_request
 def audit_record(resp):
     a = core.AUDIT
-    if a is None or a.skip(request.path):
+    if a is None or a.skip(request.path, request.method):
         return resp
     try:
         t0 = g.get("audit_t0")
