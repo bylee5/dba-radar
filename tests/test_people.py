@@ -298,6 +298,10 @@ class HrDirectoryTest(unittest.TestCase):
                          ("한지민", False, "", "hr:7"))
         alex = d.get("U3", live=False)[0]                                               # Slack 에만 있음
         self.assertEqual((alex["src_hr"], alex["guest"]), (False, True))
+        self.assertEqual((ben["dept_role"], jimin["dept_role"], alex["dept_role"]), ("DB운영팀/팀원", "인프라운영팀/팀원", ""))
+        self.slack.members[2]["profile"]["title"] = "DBA"                               # / 없는 Slack 직함 → 직책만
+        d.sync()
+        self.assertEqual(d.get("U3", live=False)[0]["dept_role"], "DBA")
         c = d.counts()
         self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"]), (14, 11, 1, 1))
         self.assertEqual([r["key"] for r in d.people(filt="noslack", q="한지민")], ["hr:7"])
@@ -557,12 +561,14 @@ class PeoplePageTest(unittest.TestCase):
     def test_hire_leave_months_shown(self):
         body = self.client.get("/people").get_data(as_text=True)
         self.assertIn("<th>입사일</th><th>근무</th>", body)                       # 재직 목록엔 퇴사일 칸 없음
-        self.assertIn('title="프로필">2018-03-02</td>', body)
+        self.assertIn('title="프로필">2018-03-02 ~</td>', body)                      # 재직 중이면 ~
+        self.assertIn('data-v="-1">-</td>', body)                                       # 근무 개월을 모르면 -
+        self.assertIn('<span class="muted">-</span></td>', body)                        # 입사일을 모르면 -
         self.assertRegex(body, r'data-v="\d+">\d+년( \d+개월)?</td>')
         body = self.client.get("/people?f=left").get_data(as_text=True)
         self.assertIn("<th>입사일</th><th>퇴사일</th><th>근무</th>", body)
         body = self.client.get("/people/view?id=U006").get_data(as_text=True)
-        self.assertIn('2023-01-02</span> <span class="muted small">(프로필)', body)    # "2023년 1월 2일" 도 읽음
+        self.assertIn('2023-01-02 ~</span> <span class="muted small">(프로필)', body)    # "2023년 1월 2일" 도 읽음
         self.assertIn("오늘까지", body)
         self.assertNotIn("<th>퇴사일</th>", body)                                    # 재직자는 퇴사일 줄 없음
         body = self.client.get("/people/view?id=U004").get_data(as_text=True)      # 첫 수집 때 이미 비활성 → 모름
@@ -573,7 +579,7 @@ class PeoplePageTest(unittest.TestCase):
         self.assertIn("HR · Slack", body)
         self.assertIn('<a href="/people/view?id=hr:1007">한지민</a>', body)
         self.assertIn(">HR만</span>", body)
-        self.assertIn('<td class="small">DB운영팀</td>\n    <td class="small">팀장</td>', body)    # 김하늘: HR 직책
+        self.assertIn('<td class="small">DB운영팀/팀장</td>', body)                       # 김하늘: HR 부서/직책
         self.assertIn("한지민", self.client.get("/people?f=noslack").get_data(as_text=True))
         body = self.client.get("/people/view?id=hr:1007").get_data(as_text=True)
         self.assertIn("출처: HR</span>", body)
@@ -591,14 +597,13 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people/view?id=U006").get_data(as_text=True)
         self.assertIn("<th>영어 이름 (한글)</th><td>크리스</td>", body)
         self.assertIn("<th>한글 이름</th><td>정우진</td>", body)
-        self.assertIn("<th>부서</th><td>DB운영팀</td>", body)
-        self.assertIn("<th>직책</th><td>팀원</td>", body)
+        self.assertIn("<th>부서/직책</th><td>DB운영팀/팀원</td>", body)
         self.assertIn('class="pp-photo" src="data:image/svg+xml,', body)
 
     def test_list_dept_role_and_photos(self):
         body = self.client.get("/people").get_data(as_text=True)
-        self.assertIn("<th>부서</th><th>직책</th>", body)
-        self.assertRegex(body, r'<td class="small">DB운영팀</td>\s*<td class="small">팀원</td>')
+        self.assertIn("<th>부서/직책</th>", body)
+        self.assertIn('<td class="small">DB운영팀/팀원</td>', body)
         self.assertIn('class="pp-thumb" src="data:image/svg+xml,', body)
         self.assertIn('<span class="pp-thumb pp-initial" aria-hidden="true">A</span>', body)  # 사진 없으면 첫 글자
         self.assertIn("정우진", self.client.get("/people?q=DB운영팀").get_data(as_text=True))

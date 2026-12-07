@@ -21,10 +21,9 @@
   <tr><th>영어 이름</th><td>{{ p.name_en or '-' }}</td></tr>
   <tr><th>영어 이름 (한글)</th><td>{{ p.name_en_ko or '-' }}</td></tr>
   {% if p.src_slack %}<tr><th>Slack 표시 이름</th><td>{{ p.display_name or '-' }}</td></tr>{% endif %}
-  <tr><th>부서</th><td>{{ p.dept or '-' }}</td></tr>
-  <tr><th>직책</th><td>{{ p.role or '-' }}</td></tr>
+  <tr><th>부서/직책</th><td>{{ p.dept_role or '-' }}</td></tr>
   {% if p.grade %}<tr><th>직급</th><td>{{ p.grade }}</td></tr>{% endif %}
-  <tr><th>입사일</th><td>{% if p.hire_date %}<span class="mono">{{ p.hire_date }}</span> <span class="muted small">({{ p.hire_src }})</span>{% else %}-{% endif %}</td></tr>
+  <tr><th>입사일</th><td>{% if p.hire_date %}<span class="mono">{{ p.hire_date }}{% if not p.deleted %} ~{% endif %}</span> <span class="muted small">({{ p.hire_src }})</span>{% else %}-{% endif %}</td></tr>
   {% if p.leave_date or p.deleted %}<tr><th>퇴사일</th><td>{% if p.leave_date %}<span class="mono">{{ p.leave_date }}</span> <span class="muted small">({{ p.leave_src }})</span>{% else %}모름{% endif %}</td></tr>{% endif %}
   <tr><th>근무 기간</th><td>{% if p.months is not none %}{{ p.months_text }} <span class="muted small">({{ p.months }}개월{{ ', 퇴사일까지' if p.leave_date else ', 오늘까지' }})</span>{% else %}-{% endif %}</td></tr>
   <tr><th>전화</th><td class="mono">{{ p.phone or '-' }}</td></tr>

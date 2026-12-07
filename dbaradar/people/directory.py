@@ -359,6 +359,7 @@ class Directory:
         row.update(tenure(fields, p.get("start_date", ""), fs, row["left_at"], row["deleted"],
                           datetime.fromtimestamp(now, self.tz).date(), self.tz, seen_src, gone_src))
         row["new"] = bool(fs and now - fs < self.new_days * 86400 and not row["deleted"])
+        row["dept_role"] = "/".join(x for x in (row["dept"], row["role"]) if x)  # "DB운영팀/팀원"
         return row
 
     def _rows(self) -> list[dict]:

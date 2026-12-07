@@ -12,9 +12,10 @@
   {%- endif %}
 {%- endmacro %}
 {% block content %}
-<h1>사람 찾기 <span class="muted small">{{ d.sources or 'Slack' }}
-  {%- if d.hr_enabled and d.state.hr_synced_at %} · HR 조회 {{ d.state.hr_synced_at|dt_epoch }}{% endif %}
-  {%- if d.slack_on and d.state.synced_at %} · Slack 조회 {{ d.state.synced_at|dt_epoch }}{% endif %}</span></h1>
+{% set synced = [] %}
+{%- if d.hr_enabled and d.state.hr_synced_at %}{% set _ = synced.append('HR 조회 ' ~ (d.state.hr_synced_at|dt_epoch)) %}{% endif %}
+{%- if d.slack_on and d.state.synced_at %}{% set _ = synced.append('Slack 조회 ' ~ (d.state.synced_at|dt_epoch)) %}{% endif %}
+<h1>사람 찾기 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
 
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
 
@@ -61,7 +62,7 @@
 {{ toolbar('pp', '표 안에서 검색...') }}
 <div class="scroll">
 <table class="grid sortable" id="pp">
-  <thead><tr><th>이름</th><th>영어 이름</th><th>LDAP</th><th>메일</th><th>전화</th><th>자리</th><th>부서</th><th>직책</th><th>입사일</th>{% if show_leave %}<th>퇴사일</th>{% endif %}<th>근무</th><th>상태</th><th>Slack</th></tr></thead>
+  <thead><tr><th>이름</th><th>영어 이름</th><th>LDAP</th><th>메일</th><th>전화</th><th>자리</th><th>부서/직책</th><th>입사일</th>{% if show_leave %}<th>퇴사일</th>{% endif %}<th>근무</th><th>상태</th><th>Slack</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
@@ -75,16 +76,17 @@
     <td class="mono">{% if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
     <td class="mono">{{ r.phone }}</td>
     <td>{{ r.seat }}</td>
-    <td class="small">{{ r.dept }}</td>
-    <td class="small">{{ r.role }}</td>
-    <td class="mono small"{% if r.hire_date %} title="{{ r.hire_src }}"{% endif %}>{{ r.hire_date }}{% if r.hire_date and '추정' in r.hire_src %}<span class="muted">*</span>{% endif %}</td>
-    {% if show_leave %}<td class="mono small"{% if r.leave_date %} title="{{ r.leave_src }}"{% endif %}>{{ r.leave_date }}{% if r.leave_date and '추정' in r.leave_src %}<span class="muted">*</span>{% endif %}</td>{% endif %}
-    <td class="small nowrap" data-v="{{ r.months if r.months is not none else -1 }}">{{ r.months_text }}</td>
+    <td class="small">{{ r.dept_role }}</td>
+    <td class="mono small nowrap" data-v="{{ r.hire_date }}"{% if r.hire_date %} title="{{ r.hire_src }}"{% endif %}>
+      {%- if r.hire_date %}{{ r.hire_date }}{% if '추정' in r.hire_src %}<span class="muted">*</span>{% endif %}{% if not r.deleted %} ~{% endif %}
+      {%- else %}<span class="muted">-</span>{% endif %}</td>
+    {% if show_leave %}<td class="mono small"{% if r.leave_date %} title="{{ r.leave_src }}"{% endif %}>{% if r.leave_date %}{{ r.leave_date }}{% if '추정' in r.leave_src %}<span class="muted">*</span>{% endif %}{% elif r.deleted %}<span class="muted">-</span>{% endif %}</td>{% endif %}
+    <td class="small nowrap" data-v="{{ r.months if r.months is not none else -1 }}">{{ r.months_text or '-' }}</td>
     <td>{{ status_cell(r) }}</td>
     <td>{% if r.dm_app and not r.deleted %}<a href="{{ r.dm_app }}" title="Slack 앱에서 DM 열기">DM</a> · <a href="{{ r.dm_web }}" target="_blank" rel="noopener" class="small" title="브라우저에서 열기">웹</a>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="{{ 13 if show_leave else 12 }}" class="muted">{{ '찾는 사람이 없습니다' if (d.state.synced_at or d.state.hr_synced_at) else '아직 받은 목록이 없습니다' }}</td></tr>
+  <tr><td colspan="{{ 12 if show_leave else 11 }}" class="muted">{{ '찾는 사람이 없습니다' if (d.state.synced_at or d.state.hr_synced_at) else '아직 받은 목록이 없습니다' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
