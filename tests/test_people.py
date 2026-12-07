@@ -307,7 +307,11 @@ class HrDirectoryTest(unittest.TestCase):
         d.sync()
         self.assertEqual(d.get("U3", live=False)[0]["dept_role"], "DBA")
         c = d.counts()
-        self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"]), (14, 11, 1, 0))     # U9: HR 에 없는 비활성 Slack 계정
+        self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"], c["all"]), (13, 11, 1, 0, 14))  # 재직은 HR 기준 (U3 Slack만 제외)
+        self.assertNotIn("U3", [r["key"] for r in d.people()])                           # 재직 목록엔 HR 재직자만
+        self.assertNotIn("U3", [r["key"] for r in d.people(filt="guest")])
+        self.assertIn("U3", [r["key"] for r in d.people(filt="all")])                    # 전체 · Slack만 에서는 보임
+        self.assertTrue(all(r["src_hr"] for r in d.people()))                            # U9: HR 에 없는 비활성 Slack 계정
         self.assertNotIn("U9", [r["key"] for r in d.people(filt="all")])                 # 목록에서 빠짐
         self.assertTrue(d.get("U9", live=False)[0]["deleted"])                           # 상세 보기는 그대로
         self.assertEqual([r["key"] for r in d.people(filt="noslack", q="한지민")], ["hr:7"])
@@ -717,6 +721,11 @@ class PeoplePageTest(unittest.TestCase):
         row = body.split('view?id=U005"')[1].split("</tr>")[0]                 # Alex: 자리 없음 → 미등록
         self.assertIn('<span class="pp-tag pp-tag-none" title="자리"><span class="pp-tag-k">자리</span>미등록</span>', row)
         self.assertIn('<span class="pp-tag-k">LDAP</span>ex_alex.m</span>', row)   # HR LDAP (메일 앞부분과 달라도 그대로)
+
+    def test_active_is_hr_based_page(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn("재직은 HR 재직 목록 기준", body)
+        self.assertIn('class="on">재직 6</a>', body)                               # 데모: Slack 6명 중 HR 재직 6명 (최민준은 비활성)
 
     def test_reading_guess_filter_page(self):
         body = self.client.get("/people").get_data(as_text=True)

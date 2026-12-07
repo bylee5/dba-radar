@@ -379,16 +379,26 @@ class Directory:
     def _rows(self) -> list[dict]:
         """목록용. HR 을 받은 뒤에는 HR 에 없는 비활성 Slack 계정(예전 퇴사자 · 게스트 · 공용 계정)은 뺀다 —
         퇴사는 HR 기준으로만 센다. 상세 보기(get)로는 그대로 열 수 있다."""
-        hide_slack_deleted = self.hr_enabled and bool(self.state.get("hr_synced_at"))
+        hide_slack_deleted = self.hr_based
         return [self.view(p, h) for p, h in self._pairs()
                 if not (hide_slack_deleted and h is None and p and p.get("deleted"))]
+
+    @property
+    def hr_based(self) -> bool:
+        """HR 을 받은 뒤에는 재직자를 HR 재직 목록 기준으로 센다 (Slack 에만 있는 사람은 'Slack만' · '전체' 에서만)."""
+        return self.hr_enabled and bool(self.state.get("hr_synced_at"))
+
+    def _active(self, r: dict) -> bool:
+        return not r["deleted"] and (r["src_hr"] or not self.hr_based)
 
     def people(self, q: str = "", filt: str = "") -> list[dict]:
         rows = self._rows()
         if filt == "left":
             rows = [r for r in rows if r["deleted"]]
+        elif filt == "nohr":
+            rows = [r for r in rows if not r["deleted"] and not r["src_hr"]]
         elif filt != "all":
-            rows = [r for r in rows if not r["deleted"]]
+            rows = [r for r in rows if self._active(r)]
             if filt == "new":
                 rows = [r for r in rows if r["new"]]
             elif filt in ("vacation", "meeting"):
@@ -397,8 +407,6 @@ class Directory:
                 rows = [r for r in rows if r["guest"]]
             elif filt == "noslack":
                 rows = [r for r in rows if not r["src_slack"]]
-            elif filt == "nohr":
-                rows = [r for r in rows if not r["src_hr"]]
             elif filt == "guess":
                 rows = [r for r in rows if r["name_en_ko_src"] == "rule"]
         if q:
@@ -422,13 +430,14 @@ class Directory:
 
     def counts(self) -> dict:
         rows = self._rows()
-        act = [r for r in rows if not r["deleted"]]
-        out = {"": len(act), "new": sum(r["new"] for r in act), "left": len(rows) - len(act),
+        act = [r for r in rows if self._active(r)]
+        out = {"": len(act), "new": sum(r["new"] for r in act), "left": sum(r["deleted"] for r in rows),
                "vacation": sum(r["vacation"] for r in act), "meeting": sum(r["meeting"] for r in act),
                "guest": sum(r["guest"] for r in act), "guess": sum(r["name_en_ko_src"] == "rule" for r in act),
                "all": len(rows)}
         if self.hr_enabled:
-            out.update({"noslack": sum(not r["src_slack"] for r in act), "nohr": sum(not r["src_hr"] for r in act)})
+            out.update({"noslack": sum(not r["src_slack"] for r in act),
+                        "nohr": sum(not r["deleted"] and not r["src_hr"] for r in rows)})
         return out
 
     def get(self, key: str, live: bool = True) -> tuple[dict | None, str]:

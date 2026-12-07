@@ -55,7 +55,7 @@
   </form>
 </div>
 <p class="muted small" style="margin:4px 0 8px">휴가 · 회의는 Slack 상태(이모지 · 문구)로 추정합니다.
-{%- if d.hr_enabled %} 이름 · LDAP · 부서 · 직책 · 전화는 HR 값을 우선하고, 퇴사는 HR 재직자 목록에서 빠진 날로 기록합니다. HR 과 Slack 은 메일 주소로 묶습니다.
+{%- if d.hr_enabled %} 재직은 HR 재직 목록 기준이며, Slack 에만 있는 계정은 'Slack만' · '전체' 에서 볼 수 있습니다. 이름 · LDAP · 부서 · 직책 · 전화는 HR 값을 우선하고, 퇴사는 HR 재직자 목록에서 빠진 날로 기록합니다. HR 과 Slack 은 메일 주소로 묶습니다.
 {%- else %} 퇴사는 Slack 계정 비활성화로 추정합니다.{% endif %} 입사일 · 퇴사일의 * 는 목록에 처음 나타나거나 빠진 날로 추정한 값입니다.</p>
 
 {% if q %}<p class="notice small">주소의 검색어 <b>{{ q }}</b> 로 걸러진 목록입니다 · <a href="?{{ qs(q=None) }}">전체 보기</a></p>{% endif %}
