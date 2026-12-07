@@ -208,8 +208,9 @@ class Directory:
         team, sid = p.get("team_id", ""), p.get("slack_id", "")
         fs = p.get("first_seen")
         return {**p, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
+                "name_en_ko": fields.get("name_en_ko") or p.get("name_en_ko", ""),
                 "phone": fields.get("phone") or p.get("phone", ""), "extra": {k: v for k, v in fields.items()
-                                                                            if k not in ("ldap", "seat", "phone")},
+                                                                            if k not in ("ldap", "seat", "phone", "name_en_ko")},
                 "status": st, "vacation": _match(st["text"], st["emoji"], self.vacation),
                 "meeting": _match(st["text"], st["emoji"], self.meeting),
                 "new": bool(fs and now - fs < self.new_days * 86400 and not p.get("deleted")),
@@ -236,7 +237,7 @@ class Directory:
 
     @staticmethod
     def _haystack(r: dict) -> str:
-        return " ".join(str(x) for x in (r["name_ko"], r["name_en"], r["display_name"], r["email"], r["ldap"], r["title"],
+        return " ".join(str(x) for x in (r["name_ko"], r["name_en"], r.get("name_en_ko", ""), r["display_name"], r["email"], r["ldap"], r["title"],
                                          r["phone"], r["seat"], r["slack_id"], *r["extra"].values())).lower()
 
     def counts(self) -> dict:

@@ -56,7 +56,7 @@
     <td><a href="{{ url_for('person', id=r.slack_id) }}">{{ r.name_ko or r.display_name or r.name_en or r.slack_id }}</a>
       {% if r.new %} <span class="badge ok" title="최근 {{ d.new_days }}일 안에 처음 나타남">신규</span>{% endif %}
       {% if r.guest %} <span class="badge off" title="Slack 게스트 (외부 협력사 등)">게스트</span>{% endif %}</td>
-    <td>{{ r.name_en }}</td>
+    <td>{{ r.name_en }}{% if r.name_en_ko %} <span class="muted small">({{ r.name_en_ko }})</span>{% endif %}</td>
     <td class="mono">{{ r.ldap }}{% if r.ldap_guess %} <span class="muted small" title="메일 주소 앞부분">(메일)</span>{% endif %}</td>
     <td class="mono">{% if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
     <td class="mono">{{ r.phone }}</td>

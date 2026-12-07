@@ -96,6 +96,30 @@ class NormalizeTest(unittest.TestCase):
                          ("김하늘", "Haneul Kim", "haneul.kim@example.com", "010", "T1"))
         self.assertTrue(normalize({"id": "USLACKBOT", "profile": {}})["bot"])
 
+    def test_paired_display_name(self):
+        # Slack 표시 이름 "Ben(이범용)" → 한글 이름 · 영어 이름으로 나눔
+        self.assertEqual(split_names("Chris(정우진)"), ("정우진", "Chris"))
+        self.assertEqual(split_names("정우진 (Chris)"), ("정우진", "Chris"))
+        self.assertEqual(split_names("Chris（정우진）"), ("정우진", "Chris"))
+        self.assertEqual(split_names("정우진", "Chris(정우진)"), ("정우진", "Chris"))  # 나눈 값 우선
+        self.assertEqual(split_names("김하늘(DBA팀)"), ("김하늘(DBA팀)", ""))      # 둘 다 한글이면 그대로
+        self.assertEqual(split_names("Alex (contractor)"), ("", "Alex (contractor)"))
+        p = normalize(member("U6", "Chris(정우진)", "Chris(정우진)", "c@example.com"))
+        self.assertEqual((p["name_ko"], p["name_en"], p["display_name"]), ("정우진", "Chris", "Chris(정우진)"))
+
+    def test_english_name_reading(self):
+        m = member("U6", "Chris(정우진)", "", "c@example.com")
+        self.assertEqual(normalize(m)["name_en_ko"], "")
+        m["profile"]["name_pronunciation"] = " 크리스 "
+        self.assertEqual(normalize(m)["name_en_ko"], "크리스")
+        del m["profile"]["name_pronunciation"]
+        m["profile"]["pronouns"] = "크리스"                  # 대명사 칸에 적은 경우
+        self.assertEqual(normalize(m)["name_en_ko"], "크리스")
+        m["profile"]["pronouns"] = "그/그의"                 # 진짜 대명사는 무시
+        self.assertEqual(normalize(m)["name_en_ko"], "")
+        m["profile"]["pronouns"] = "he/him"
+        self.assertEqual(normalize(m)["name_en_ko"], "")
+
     def test_custom_fields_by_label(self):
         prof = {"fields": {"F1": {"value": "hkim"}, "F2": {"value": " 7층 "}}}
         self.assertEqual(custom_fields(prof, LABELS, {"ldap": "ldap", "seat": "자리", "phone": "내선"}),
@@ -267,6 +291,15 @@ class PeoplePageTest(unittest.TestCase):
         self.assertIn("● 활성", body)
         self.assertIn("seoyeon.park@example.com", body)
         self.assertEqual(self.client.get("/people/view?id=nope").status_code, 404)
+
+    def test_paired_name_and_reading_shown(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn(">정우진</a>", body)
+        self.assertIn('Chris <span class="muted small">(크리스)</span>', body)
+        self.assertIn("정우진", self.client.get("/people?q=크리스").get_data(as_text=True))
+        body = self.client.get("/people/view?id=U006").get_data(as_text=True)
+        self.assertIn("<th>영어 이름 (한글)</th><td>크리스</td>", body)
+        self.assertIn("<th>한글 이름</th><td>정우진</td>", body)
 
     def test_sync_needs_csrf(self):
         self.assertEqual(self.client.post("/people/sync").status_code, 400)

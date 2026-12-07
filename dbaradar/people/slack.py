@@ -18,6 +18,8 @@ import urllib.request
 
 API = "https://slack.com/api/"
 HANGUL = re.compile(r"[가-힣]")
+# "Ben(이범용)" · "이범용 (Ben)" — 표시 이름 하나에 영어 · 한글 이름을 함께 쓰는 형식
+PAIRED = re.compile(r"^\s*([^()（）]+?)\s*[(（]\s*([^()（）]+?)\s*[)）]\s*$")
 
 # Slack 오류 코드 → 안내
 HINTS = {
@@ -100,18 +102,44 @@ class SlackClient:
 
 
 # ----------------------------------------------------------------------------- Slack 사용자 → 사람
+def _paired(n: str) -> tuple[str, str] | None:
+    """"Ben(이범용)" → ("이범용", "Ben"). 괄호 앞뒤 중 하나만 한글일 때만 나눈다 ("김하늘(DBA팀)" 같은 건 그대로)."""
+    m = PAIRED.match(n)
+    if not m:
+        return None
+    a, b = m.group(1), m.group(2)
+    if HANGUL.search(a) and not HANGUL.search(b):
+        return a, b
+    if HANGUL.search(b) and not HANGUL.search(a):
+        return b, a
+    return None
+
+
 def split_names(*names) -> tuple[str, str]:
-    """이름 후보 중 한글이 들어간 것 → 한글 이름, 아닌 것 → 영어 이름."""
+    """이름 후보 중 한글이 들어간 것 → 한글 이름, 아닌 것 → 영어 이름. "Ben(이범용)" 은 둘로 나눈다 (나눈 값 우선)."""
     ko = en = ""
+    pko = pen = ""
     for n in names:
         n = (n or "").strip()
         if not n:
             continue
-        if HANGUL.search(n):
+        pair = _paired(n)
+        if pair:
+            pko, pen = pko or pair[0], pen or pair[1]
+        elif HANGUL.search(n):
             ko = ko or n
         else:
             en = en or n
-    return ko, en
+    return pko or ko, pen or en
+
+
+def reading_of(profile: dict) -> str:
+    """영어 이름의 한글 읽기 ("Ben" → "벤"): Slack 프로필의 이름 발음. 대명사 칸에 적은 경우도 한글 한 단어면 쓴다."""
+    v = (profile.get("name_pronunciation") or "").strip()
+    if v:
+        return v
+    v = (profile.get("pronouns") or "").strip()
+    return v if v and HANGUL.search(v) and "/" not in v and " " not in v else ""
 
 
 def custom_fields(profile: dict, labels: dict, mapping: dict) -> dict:
@@ -145,7 +173,7 @@ def normalize(member: dict, team_id: str = "") -> dict:
         "slack_id": member.get("id") or "",
         "team_id": member.get("team_id") or p.get("team") or team_id,
         "email": email,
-        "name_ko": ko, "name_en": en,
+        "name_ko": ko, "name_en": en, "name_en_ko": reading_of(p),
         "display_name": (p.get("display_name") or "").strip(),
         "title": (p.get("title") or "").strip(),
         "phone": (p.get("phone") or "").strip(),

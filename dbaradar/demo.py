@@ -975,7 +975,11 @@ _SLACK_PEOPLE = [
     ("U003", "박서연", "Seoyeon Park", "seoyeon.park@example.com", "플랫폼 엔지니어", "010-0000-0003", "In a meeting", ":spiral_calendar_pad:", "seoyeon.park", "본관 7층 A-15", False, False),
     ("U004", "최민준", "Minjun Choi", "minjun.choi@example.com", "보안", "", "", "", "minjun.choi", "별관 2층", True, False),
     ("U005", "Alex Morgan", "", "alex.morgan@partner.example.net", "외부 협력사", "", "", "", "", "", False, True),
+    # 표시 이름에 "영어(한글)" 을 함께 쓰고, 이름 발음에 영어 이름의 한글 읽기를 적는 형식
+    ("U006", "Chris(정우진)", "Chris(정우진)", "chris.jung@example.com", "DB운영팀/팀원", "010-0000-0006", "", "", "chris.jung",
+     "본관 7층 A-20", False, False),
 ]
+_SLACK_READING = {"U006": "크리스"}  # 이름 발음 (name_pronunciation)
 
 
 class FakeSlack:
@@ -988,6 +992,7 @@ class FakeSlack:
     def _profile(row):
         sid, real, disp, mail, title, phone, st, emo, ldap, seat, _, _ = row
         return {"real_name": real, "display_name": disp, "email": mail, "title": title, "phone": phone,
+                "name_pronunciation": _SLACK_READING.get(sid, ""),
                 "status_text": st, "status_emoji": emo, "status_expiration": 0,
                 "fields": {"Xf01": {"value": ldap}, "Xf02": {"value": seat}, "Xf03": {"value": f"7{sid[-3:]}"}}}
 
