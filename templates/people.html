@@ -12,14 +12,20 @@
   {%- endif %}
 {%- endmacro %}
 {% block content %}
-<h1>사람 찾기 <span class="muted small">Slack 프로필{% if d.state.synced_at %} · 조회 {{ d.state.synced_at|dt_epoch }}{% endif %}</span></h1>
+<h1>사람 찾기 <span class="muted small">{{ d.sources or 'Slack' }}
+  {%- if d.hr_enabled and d.state.hr_synced_at %} · HR 조회 {{ d.state.hr_synced_at|dt_epoch }}{% endif %}
+  {%- if d.slack_on and d.state.synced_at %} · Slack 조회 {{ d.state.synced_at|dt_epoch }}{% endif %}</span></h1>
 
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
 
 {% if not d.enabled %}
 <div class="notice">
-  사람 찾기가 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, Slack Bot Token 을 환경변수 <code>SLACK_BOT_TOKEN</code> 으로 설정한 뒤 다시 시작하세요.
+  사람 찾기가 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, 토큰을 환경변수(<code>HR_API_TOKEN</code> · <code>SLACK_BOT_TOKEN</code>)로 설정한 뒤 다시 시작하세요.
   <pre class="small">people:
+  hr:                                   # 사내 HR API (없으면 Slack 만)
+    active_url: https://.../v1/user/list/active
+    external_url: https://.../v1/user/list/external
+    token_env: HR_API_TOKEN             # Bearer 토큰은 환경변수로만
   slack:
     token_env: SLACK_BOT_TOKEN          # 토큰은 환경변수로만
     fields: {ldap: LDAP, seat: 자리}     # Slack 프로필 사용자 정의 필드 이름 (없으면 생략)
@@ -29,8 +35,11 @@
 </div>
 {% else %}
 
-{% if not has_token %}<p class="notice bad">환경변수 <code>{{ d.token_env }}</code> 가 비어 있습니다 — Slack Bot Token 을 설정하고 다시 시작하세요.</p>{% endif %}
-{% if d.error %}<p class="notice bad">마지막 조회 실패: {{ d.error }}</p>{% endif %}
+{% if d.hr_enabled and not d.hr_on %}<p class="notice bad">환경변수 <code>{{ d.hr_token_env }}</code> 가 비어 있습니다 — HR API 토큰을 설정하고 다시 시작하세요.</p>{% endif %}
+{% if d.hr_error %}<p class="notice bad">마지막 HR 조회 실패: {{ d.hr_error }}</p>{% endif %}
+{% if not has_token %}{% if d.hr_enabled %}<p class="notice">Slack Bot Token(<code>{{ d.token_env }}</code>)이 없어 HR 정보만 보여 줍니다 — 자리 · 휴가 · 회의 · 사진 · DM 은 Slack 을 연결하면 함께 보입니다.</p>
+{% else %}<p class="notice bad">환경변수 <code>{{ d.token_env }}</code> 가 비어 있습니다 — Slack Bot Token 을 설정하고 다시 시작하세요.</p>{% endif %}{% endif %}
+{% if d.error and d.slack_on %}<p class="notice bad">마지막 Slack 조회 실패: {{ d.error }}</p>{% endif %}
 {% for w in d.warnings %}<p class="notice">{{ w }}</p>{% endfor %}
 
 <form method="get" class="toolbar" style="gap:8px">
@@ -43,9 +52,11 @@
 </form>
 <form method="post" action="{{ url_for('people_sync') }}" style="display:inline">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button class="btn ghost small" title="Slack 에서 전체 목록을 지금 다시 받기 ({{ d.refresh_minutes }}분마다 자동)">⟳ 지금 다시 받기</button>
+  <button class="btn ghost small" title="{{ d.sources }} 에서 전체 목록을 지금 다시 받기 ({{ d.refresh_minutes }}분마다 자동)">⟳ 지금 다시 받기</button>
 </form>
-<span class="muted small">휴가 · 회의는 Slack 상태(이모지 · 문구)로 추정합니다. 퇴사는 Slack 계정 비활성화로 추정합니다. 입사일 · 퇴사일의 * 는 Slack 에 나타나거나 비활성화된 날로 추정한 값입니다 (HR API 를 붙이면 HR 기준).</span>
+<span class="muted small">휴가 · 회의는 Slack 상태(이모지 · 문구)로 추정합니다.
+{%- if d.hr_enabled %} 이름 · LDAP · 부서 · 직책 · 전화는 HR 값을 우선하고, 퇴사는 HR 재직자 목록에서 빠진 날로 기록합니다. HR 과 Slack 은 메일 주소로 묶습니다.
+{%- else %} 퇴사는 Slack 계정 비활성화로 추정합니다.{% endif %} 입사일 · 퇴사일의 * 는 목록에 처음 나타나거나 빠진 날로 추정한 값입니다.</span>
 
 {{ toolbar('pp', '표 안에서 검색...') }}
 <div class="scroll">
@@ -54,9 +65,11 @@
   <tbody>
   {% for r in rows %}
   <tr>
-    <td class="nowrap">{{ face(r, 'pp-thumb') }} <a href="{{ url_for('person', id=r.slack_id) }}">{{ r.name_ko or r.display_name or r.name_en or r.slack_id }}</a>
+    <td class="nowrap">{{ face(r, 'pp-thumb') }} <a href="{{ url_for('person', id=r.key) }}">{{ r.name_ko or r.display_name or r.name_en or r.key }}</a>
       {% if r.new %} <span class="badge ok" title="최근 {{ d.new_days }}일 안에 처음 나타남">신규</span>{% endif %}
-      {% if r.guest %} <span class="badge off" title="Slack 게스트 (외부 협력사 등)">게스트</span>{% endif %}</td>
+      {% if r.guest %} <span class="badge off" title="{{ 'HR 외부 인력' if r.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">게스트</span>{% endif %}
+      {% if d.hr_enabled and not r.src_slack %} <span class="badge off" title="HR 에만 있음 (메일이 같은 Slack 계정 없음)">HR만</span>{% endif %}
+      {% if d.hr_enabled and not r.src_hr %} <span class="badge off" title="Slack 에만 있음 (메일이 같은 HR 재직자 없음)">Slack만</span>{% endif %}</td>
     <td>{{ r.name_en }}{% if r.name_en_ko %} <span class="muted small">({{ r.name_en_ko }})</span>{% endif %}</td>
     <td class="mono">{{ r.ldap }}{% if r.ldap_guess %} <span class="muted small" title="메일 주소 앞부분">(메일)</span>{% endif %}</td>
     <td class="mono">{% if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}</td>
@@ -71,7 +84,7 @@
     <td>{% if r.dm_app and not r.deleted %}<a href="{{ r.dm_app }}" title="Slack 앱에서 DM 열기">DM</a> · <a href="{{ r.dm_web }}" target="_blank" rel="noopener" class="small" title="브라우저에서 열기">웹</a>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="{{ 13 if show_leave else 12 }}" class="muted">{{ '찾는 사람이 없습니다' if d.state.synced_at else '아직 Slack 에서 받은 목록이 없습니다' }}</td></tr>
+  <tr><td colspan="{{ 13 if show_leave else 12 }}" class="muted">{{ '찾는 사람이 없습니다' if (d.state.synced_at or d.state.hr_synced_at) else '아직 받은 목록이 없습니다' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -84,7 +97,7 @@
   {% for c in changes %}
   <tr><td>{{ c.ts|dt_epoch }}</td>
     <td>{% if c.type == 'joined' %}<span class="badge ok">신규 입사</span>{% elif c.type == 'left' %}<span class="badge off">퇴사(추정)</span>{% else %}<span class="badge info">다시 활성</span>{% endif %}</td>
-    <td><a href="{{ url_for('person', id=c.slack_id) }}">{{ c.name }}</a></td><td class="mono">{{ c.email }}</td></tr>
+    <td><a href="{{ url_for('person', id=c.key or c.slack_id) }}">{{ c.name }}</a>{% if d.hr_enabled %} <span class="muted small">{{ 'HR' if c.src == 'hr' else 'Slack' }}</span>{% endif %}</td><td class="mono">{{ c.email }}</td></tr>
   {% endfor %}
 </table>
 {% else %}

@@ -48,16 +48,17 @@ def months_text(n: int | None) -> str:
     return " ".join(x for x in (f"{y}년" if y else "", f"{m}개월" if m else "") if x)
 
 
-def tenure(fields: dict, profile_start: str, first_seen, left_at, deleted: bool, today: date, tz) -> dict:
+def tenure(fields: dict, profile_start: str, first_seen, left_at, deleted: bool, today: date, tz,
+           seen_src: str = "Slack 처음 확인 (추정)", gone_src: str = "Slack 비활성 확인 (추정)") -> dict:
     """화면용 입사일 · 퇴사일 · 근무 개월 수 (출처 표시 포함)."""
     hire, hire_src = parse_date(fields.get("hire_date")), "프로필"
     if not hire:
         hire, hire_src = parse_date(profile_start), "프로필"
     if not hire and first_seen:
-        hire, hire_src = epoch_date(first_seen, tz), "Slack 처음 확인 (추정)"
+        hire, hire_src = epoch_date(first_seen, tz), seen_src
     leave, leave_src = parse_date(fields.get("leave_date")), "프로필"
     if not leave and deleted and left_at:
-        leave, leave_src = epoch_date(left_at, tz), "Slack 비활성 확인 (추정)"
+        leave, leave_src = epoch_date(left_at, tz), gone_src
     if hire and (leave or not deleted):  # 퇴사했는데 퇴사일을 모르면 개월 수도 모름
         months = months_between(hire, min(leave, today) if leave else today)
     else:

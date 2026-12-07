@@ -23,7 +23,9 @@ DEMO_CONFIG = {
                "log_group_prefixes": ["/ec2/db/"], "log_group_patterns": []},
     "route53": {"include_public_zones": False, "record_types": ["A", "AAAA", "CNAME"]},
     "logs": {"extra_prefixes": [], "include_dms": True},
-    "people": {"slack": {"fields": {"ldap": "LDAP", "seat": "자리", "hire_date": "입사일", "leave_date": "퇴사일"}}},
+    "people": {"slack": {"fields": {"ldap": "LDAP", "seat": "자리", "hire_date": "입사일", "leave_date": "퇴사일"}},
+               "hr": {"active_url": "https://hr.example.com/v1/user/list/active",
+                      "external_url": "https://hr.example.com/v1/user/list/external"}},
 }
 
 
@@ -993,6 +995,36 @@ def _demo_photo(bg: str) -> str:
            "<circle cx='50' cy='38' r='18' fill='#fff' fill-opacity='.85'/>"
            "<path d='M14 100c4-22 18-32 36-32s32 10 36 32z' fill='#fff' fill-opacity='.85'/></svg>")
     return "data:image/svg+xml," + urllib.parse.quote(svg)
+
+
+# 사내 HR API 가짜 응답 (가상의 인물) — 최민준은 HR 에 없음(퇴사), 한지민은 Slack 계정이 없음
+_HR_PEOPLE = [
+    # UserIdx, UserId, UserName, EnName, Email, CellPhone, DeptName, PositionName, GradeName, CrewSyncType
+    (1001, "haneul.kim", "김하늘", "Haneul", "haneul.kim@example.com", "010-0000-0001", "DB운영팀", "팀장", "팀장", "Google"),
+    (1002, "doyun.lee", "이도윤", "Doyun", "doyun.lee@example.com", "010-0000-0002", "백엔드개발팀", "팀원", "팀원", "Google"),
+    (1003, "seoyeon.park", "박서연", "Seoyeon", "seoyeon.park@example.com", "010-0000-0003", "플랫폼팀", "팀원", "팀원", "Google"),
+    (1006, "chris.jung", "정우진", "Chris", "chris.jung@example.com", "010-0000-0006", "DB운영팀", "팀원", "팀원", "Google"),
+    (1007, "jimin.han", "한지민", "Jimin", "jimin.han@example.com", "010-0000-0007", "인프라운영팀", "팀원", "팀원", "Google"),
+    (2001, "ex_alex.m", "Alex Morgan", "Alex", "alex.morgan@partner.example.net", "010-0000-0101", "협력사", "미지정", "미지정",
+     "Out"),
+]
+
+
+class FakeHr:
+    """데모: 사내 HR API 대신 고정 응답 (HrClient 와 같은 users())."""
+
+    def __init__(self, token=""):
+        pass
+
+    @staticmethod
+    def raw():
+        keys = ("UserIdx", "UserId", "UserName", "EnName", "Email", "CellPhone", "DeptName", "PositionName", "GradeName",
+                "CrewSyncType")
+        return [{**dict(zip(keys, r)), "CorpEmail": None, "IsUse": 1} for r in _HR_PEOPLE]
+
+    def users(self):
+        from .people.hr import normalize_hr
+        return [normalize_hr(r) for r in self.raw()]
 
 
 class FakeSlack:

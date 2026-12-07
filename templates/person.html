@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}{{ p.name_ko or p.name_en or p.slack_id }} · 사람 찾기{% endblock %}
+{% block title %}{{ p.name_ko or p.name_en or p.key }} · 사람 찾기{% endblock %}
 {% from "_macros.html" import face %}
 {% block content %}
 <p class="small"><a href="{{ url_for('people') }}">← 사람 찾기</a></p>
-<h1>{{ p.name_ko or p.display_name or p.name_en or p.slack_id }}
+<h1>{{ p.name_ko or p.display_name or p.name_en or p.key }}
   {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}){% endif %}</span>{% endif %}
   {% if p.deleted %}<span class="badge off">퇴사(추정)</span>{% endif %}
   {% if p.new %}<span class="badge ok">신규</span>{% endif %}
-  {% if p.guest %}<span class="badge off">게스트</span>{% endif %}</h1>
+  {% if p.guest %}<span class="badge off">{{ '외부 인력' if p.src_hr else '게스트' }}</span>{% endif %}
+  {% if d.hr_enabled %}<span class="muted small">출처: {{ 'HR' if p.src_hr }}{{ ' · ' if p.src_hr and p.src_slack }}{{ 'Slack' if p.src_slack }}</span>{% endif %}</h1>
 {% if err %}<p class="notice bad">지금 상태를 Slack 에서 읽지 못했습니다 — {{ err }} (마지막으로 받은 값을 보여 줍니다)</p>{% endif %}
 
 <div class="pp-card">
@@ -15,12 +16,14 @@
 <table class="kv">
   <tr><th>LDAP</th><td class="mono">{{ p.ldap or '-' }}{% if p.ldap_guess %} <span class="muted small">(메일 주소 앞부분)</span>{% endif %}</td></tr>
   <tr><th>메일</th><td class="mono">{% if p.email %}<a href="mailto:{{ p.email }}">{{ p.email }}</a>{% else %}-{% endif %}</td></tr>
+  {% if p.corp_email %}<tr><th>공동체 메일</th><td class="mono"><a href="mailto:{{ p.corp_email }}">{{ p.corp_email }}</a></td></tr>{% endif %}
   <tr><th>한글 이름</th><td>{{ p.name_ko or '-' }}</td></tr>
   <tr><th>영어 이름</th><td>{{ p.name_en or '-' }}</td></tr>
   <tr><th>영어 이름 (한글)</th><td>{{ p.name_en_ko or '-' }}</td></tr>
-  <tr><th>Slack 표시 이름</th><td>{{ p.display_name or '-' }}</td></tr>
+  {% if p.src_slack %}<tr><th>Slack 표시 이름</th><td>{{ p.display_name or '-' }}</td></tr>{% endif %}
   <tr><th>부서</th><td>{{ p.dept or '-' }}</td></tr>
   <tr><th>직책</th><td>{{ p.role or '-' }}</td></tr>
+  {% if p.grade %}<tr><th>직급</th><td>{{ p.grade }}</td></tr>{% endif %}
   <tr><th>입사일</th><td>{% if p.hire_date %}<span class="mono">{{ p.hire_date }}</span> <span class="muted small">({{ p.hire_src }})</span>{% else %}-{% endif %}</td></tr>
   {% if p.leave_date or p.deleted %}<tr><th>퇴사일</th><td>{% if p.leave_date %}<span class="mono">{{ p.leave_date }}</span> <span class="muted small">({{ p.leave_src }})</span>{% else %}모름{% endif %}</td></tr>{% endif %}
   <tr><th>근무 기간</th><td>{% if p.months is not none %}{{ p.months_text }} <span class="muted small">({{ p.months }}개월{{ ', 퇴사일까지' if p.leave_date else ', 오늘까지' }})</span>{% else %}-{% endif %}</td></tr>
@@ -35,8 +38,9 @@
   <tr><th>접속</th><td>{% if p.presence == 'active' %}<span class="badge ok">● 활성</span>{% elif p.presence %}<span class="badge off">자리 비움</span>{% else %}-{% endif %}</td></tr>
   <tr><th>Slack DM</th><td>{% if p.dm_app and not p.deleted %}<a href="{{ p.dm_app }}">Slack 앱에서 열기</a> · <a href="{{ p.dm_web }}" target="_blank" rel="noopener">브라우저에서 열기</a>{% else %}-{% endif %}</td></tr>
   <tr><th>처음 확인</th><td>{{ p.first_seen|dt_epoch if p.first_seen else '첫 조회 때부터 있음' }}</td></tr>
-  {% if p.left_at %}<tr><th>비활성 확인</th><td>{{ p.left_at|dt_epoch }}</td></tr>{% endif %}
-  <tr><th>Slack ID</th><td class="mono small">{{ p.slack_id }}{% if p.tz %} · {{ p.tz }}{% endif %}</td></tr>
+  {% if p.left_at %}<tr><th>{{ 'HR 목록에서 빠짐' if p.src_hr else '비활성 확인' }}</th><td>{{ p.left_at|dt_epoch }}</td></tr>{% endif %}
+  {% if p.slack_id %}<tr><th>Slack ID</th><td class="mono small">{{ p.slack_id }}{% if p.tz %} · {{ p.tz }}{% endif %}</td></tr>{% endif %}
+  {% if p.hr_id %}<tr><th>HR 번호</th><td class="mono small">{{ p.hr_id }}</td></tr>{% endif %}
 </table>
 </div>
 <p class="muted small">상태 · 접속은 이 화면을 열 때 Slack 에서 다시 읽습니다 (2분 캐시). 휴가 · 회의는 Slack 상태로 추정한 값입니다.</p>

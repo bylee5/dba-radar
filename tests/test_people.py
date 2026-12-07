@@ -3,12 +3,15 @@ import os
 import re
 import tempfile
 import time
+import json
 import unittest
+import urllib.error
 from datetime import date, timedelta, timezone
 from unittest import mock
 
 from tests import ROOT  # noqa: F401
-from dbaradar.people import Directory, SlackApiError, SlackClient
+from dbaradar.people import Directory, HrApiError, HrClient, SlackApiError, SlackClient
+from dbaradar.people.hr import normalize_hr
 from dbaradar.people.slack import custom_fields, normalize, photo_of, split_names, split_title, status_of
 from dbaradar.people.tenure import months_between, months_text, parse_date, tenure
 
@@ -185,6 +188,190 @@ class TenureTest(unittest.TestCase):
         self.assertEqual(t["months"], 11)                                                  # 퇴사 예정일이 미래면 오늘까지
 
 
+def hr_row(idx, uid, name, en, email, dept="DB운영팀", pos="팀원", grade="팀원", sync="Google", corp=None, phone="010-1"):
+    return {"UserIdx": idx, "UserId": uid, "UserName": name, "EnName": en, "Email": email, "CorpEmail": corp,
+            "CellPhone": phone, "DeptName": dept, "PositionName": pos, "GradeName": grade, "CrewSyncType": sync,
+            "IsUse": 1, "DeptIdx": 1, "GradeIdx": 1, "PositionIdx": 1, "DeptDuplList": None}
+
+
+def hr_body(rows, code="0000"):
+    return json.dumps({"code": code, "message": None if code == "0000" else "권한 없음", "error": None,
+                       "data": rows if code == "0000" else None}).encode()
+
+
+class HrClientTest(unittest.TestCase):
+    ACT, EXT = "https://hr.example/active", "https://hr.example/external"
+
+    def client(self, responses, token="tok-secret"):
+        calls = []
+
+        def http(url, tok):
+            calls.append((url, tok))
+            r = responses[url]
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return HrClient(token, self.ACT, self.EXT, http=http), calls
+
+    def test_users_normalized(self):
+        rows = [hr_row(1, "ben.lee", "이범용", "Ben", "Ben.Lee@Example.com", corp="b@kakaocorp.com"),
+                hr_row(2, "ex_a.b", "외부_홍길동", "gildong", "a@gmail.com", dept="협력사", pos="미지정", grade="미지정",
+                       sync="Out"),
+                hr_row(3, "x.y", "김철수", "Chulsoo", "x.y@example.com")]
+        c, calls = self.client({self.ACT: hr_body(rows), self.EXT: hr_body([hr_row(3, "x.y", "", "", "")])},
+                               token="Bearer tok-secret")
+        users = c.users()
+        self.assertEqual(calls, [(self.ACT, "tok-secret"), (self.EXT, "tok-secret")])   # "Bearer " 는 떼고 보냄
+        self.assertEqual(users[0], {"hr_id": "1", "ldap": "ben.lee", "name_ko": "이범용", "name_en": "Ben",
+                                    "email": "ben.lee@example.com", "corp_email": "b@kakaocorp.com", "phone": "010-1",
+                                    "dept": "DB운영팀", "role": "팀원", "grade": "팀원", "external": False})
+        self.assertEqual((users[1]["role"], users[1]["grade"], users[1]["external"]), ("", "", True))  # 미지정 → 비움
+        self.assertTrue(users[2]["external"])                                          # 외부 인력 목록에 있음
+
+    def test_errors(self):
+        with self.assertRaises(HrApiError) as cm:
+            HrClient("", self.ACT, http=lambda u, t: self.fail("호출하면 안 됨")).users()
+        self.assertIn("토큰이 없습니다", str(cm.exception))
+        cases = [(urllib.error.HTTPError(self.ACT, 401, "Unauthorized", {}, None), "만료"),
+                 (urllib.error.URLError("timed out"), "접속하지 못했습니다"),
+                 (b"<html>", "JSON 이 아닙니다"),
+                 (hr_body([], code="9001"), "권한 없음")]
+        for resp, msg in cases:
+            with self.subTest(msg=msg):
+                c, _ = self.client({self.ACT: resp, self.EXT: hr_body([])})
+                with self.assertRaises(HrApiError) as cm:
+                    c.users()
+                self.assertIn(msg, str(cm.exception))
+                self.assertNotIn("tok-secret", str(cm.exception))
+
+
+class FakeHr:
+    def __init__(self):
+        self.rows = []
+        self.error = None
+        self.calls = 0
+
+    def users(self):
+        self.calls += 1
+        if self.error:
+            raise HrApiError(self.error)
+        return [normalize_hr(r) for r in self.rows]
+
+
+class HrDirectoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.now = [1_800_000_000.0]
+        self.slack = FakeClient()
+        self.slack.members = [member("U1", "Ben(이범용)", "Ben(이범용)", "ben.lee@example.com", title="DBA"),
+                              member("U2", "박서연", "", "seo@kakaocorp.com"),
+                              member("U3", "Alex", "", "alex@partner.example", guest=True),
+                              member("U9", "퇴사자", "", "old@example.com", deleted=True)]
+        self.hr = FakeHr()
+        self.hr.rows = [hr_row(1, "ben.lee", "이범용", "Ben", "ben.lee@example.com", pos="팀원", grade="팀원"),
+                        hr_row(2, "seoyeon.park", "박서연", "Seoyeon", "seoyeon.park@example.com", dept="플랫폼팀",
+                               corp="seo@kakaocorp.com"),
+                        hr_row(7, "jimin.han", "한지민", "Jimin", "jimin.han@example.com", dept="인프라운영팀")]
+        self.hr.rows += [hr_row(100 + i, f"u{i}", f"직원{i}", "", f"u{i}@example.com") for i in range(10)]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, slack=True):
+        conf = {"slack": {"fields": {}}, "hr": {"active_url": "https://hr.example/active"}}
+        return Directory({"people": conf}, self.tmp.name,
+                         client_factory=(lambda tok: self.slack) if slack else None,
+                         hr_client_factory=lambda tok: self.hr, clock=lambda: self.now[0], sleep=lambda s: None)
+
+    def test_merge_by_email_hr_first(self):
+        d = self.make()
+        r = d.sync()
+        self.assertEqual((r["hr"]["total"], r["slack"]["total"]), (13, 3))
+        ben = d.get("U1", live=False)[0]
+        self.assertEqual((ben["name_ko"], ben["name_en"], ben["ldap"], ben["dept"], ben["role"], ben["grade"]),
+                         ("이범용", "Ben", "ben.lee", "DB운영팀", "팀원", "팀원"))            # Slack 직함 "DBA" 대신 HR
+        self.assertEqual((ben["key"], ben["hr_id"], ben["src_hr"], ben["src_slack"]), ("U1", "1", True, True))
+        seo = d.get("U2", live=False)[0]                                                # 공동체 메일(CorpEmail)로 묶임
+        self.assertEqual((seo["hr_id"], seo["dept"], seo["corp_email"]), ("2", "플랫폼팀", "seo@kakaocorp.com"))
+        jimin = d.get("hr:7", live=False)[0]                                            # HR 에만 있음
+        self.assertEqual((jimin["name_ko"], jimin["src_slack"], jimin["dm_app"], jimin["key"]),
+                         ("한지민", False, "", "hr:7"))
+        alex = d.get("U3", live=False)[0]                                               # Slack 에만 있음
+        self.assertEqual((alex["src_hr"], alex["guest"]), (False, True))
+        c = d.counts()
+        self.assertEqual((c[""], c["noslack"], c["nohr"], c["left"]), (14, 11, 1, 1))
+        self.assertEqual([r["key"] for r in d.people(filt="noslack", q="한지민")], ["hr:7"])
+        self.assertEqual([r["key"] for r in d.people(filt="nohr")], ["U3"])
+        self.assertEqual([r["key"] for r in d.people(q="인프라운영팀")], ["hr:7"])
+        self.assertIn(("noslack", "HR만"), d.filters)
+
+    def test_hr_join_leave(self):
+        d = self.make()
+        d.sync()
+        self.now[0] += 86400
+        self.hr.rows.append(hr_row(8, "new.one", "신입", "New", "new.one@example.com"))
+        self.hr.rows = [r for r in self.hr.rows if r["UserIdx"] != 1]                   # 이범용 퇴사
+        r = d.sync()
+        self.assertEqual((r["hr"]["joined"], r["hr"]["left"]), (1, 1))
+        ben = d.get("U1", live=False)[0]                                                # Slack 은 아직 활성이어도 HR 기준 퇴사
+        self.assertTrue(ben["deleted"])
+        self.assertEqual(ben["leave_src"], "HR 재직 목록에서 빠짐 (추정)")
+        self.assertEqual(ben["dm_app"], "slack://user?team=T1&id=U1")                   # Slack 계정은 살아 있으니 DM 가능
+        new = d.get("hr:8", live=False)[0]
+        self.assertEqual((new["new"], new["hire_src"]), (True, "HR 목록에 처음 나타남 (추정)"))
+        self.assertEqual([(c["type"], c["src"], c["key"]) for c in d.changes()],
+                         [("joined", "hr", "hr:8"), ("left", "hr", "hr:1")])
+        self.now[0] += 86400
+        self.hr.rows.append(hr_row(1, "ben.lee", "이범용", "Ben", "ben.lee@example.com"))
+        self.assertEqual(d.sync()["hr"]["reactivated"], 1)
+        self.assertFalse(d.get("U1", live=False)[0]["deleted"])
+
+    def test_slack_deactivated_but_hr_active(self):
+        d = self.make()
+        d.sync()
+        self.now[0] += 86400
+        self.slack.members[0] = member("U1", "Ben(이범용)", "", "ben.lee@example.com", deleted=True)
+        d.sync()
+        ben = d.get("U1", live=False)[0]
+        self.assertFalse(ben["deleted"])                                                # HR 재직이면 재직
+        self.assertEqual(ben["dm_app"], "")                                             # 비활성 Slack 계정엔 DM 링크 없음
+        self.assertEqual(d.changes(), [])                                               # HR 사람의 Slack 기록은 숨김
+
+    def test_big_drop_is_not_recorded_as_leaving(self):
+        d = self.make()
+        d.sync()
+        self.hr.rows = self.hr.rows[:3]                                                 # 13명 → 3명
+        r = d.sync()                                                                    # Slack 은 성공했으니 오류를 올리지 않음
+        self.assertIsNone(r["hr"])
+        self.assertIn("비정상적으로 줄었습니다", d.hr_error)
+        self.assertFalse(d.get("hr:105", live=False)[0]["deleted"])
+        self.assertEqual(d.changes(), [])
+
+    def test_failures(self):
+        d = self.make()
+        self.hr.error = "HR API 에 접속하지 못했습니다"
+        r = d.sync()
+        self.assertEqual((r["hr"], r["slack"]["total"], d.hr_error), (None, 4 - 1, "HR API 에 접속하지 못했습니다"))
+        self.slack.members = None                                                       # Slack 도 실패
+        self.slack.users = lambda: (_ for _ in ()).throw(SlackApiError("invalid_auth"))
+        with self.assertRaises(SlackApiError):
+            d.sync()
+        self.hr.error = None
+        d.sync()                                                                        # HR 만 성공해도 올리지 않음
+        self.assertEqual(d.hr_error, "")
+
+    def test_hr_only_without_slack_token(self):
+        with mock.patch.dict(os.environ, {"SLACK_BOT_TOKEN": "", "HR_API_TOKEN": ""}):
+            d = self.make(slack=False)
+            self.assertFalse(d.slack_on)                                                # HR 을 켜면 Slack 토큰 없을 땐 건너뜀
+            self.assertTrue(d.hr_on)
+            r = d.sync()
+            self.assertEqual((r["total"], r["slack"]), (13, None))
+            self.assertEqual(d.sources, "HR")
+            d2 = Directory({"people": {"hr": {"active_url": "https://x"}}}, self.tmp.name)
+            self.assertFalse(d2.hr_on)                                                  # 토큰이 없으면 HR 도 꺼짐
+
+
 class DirectoryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -349,7 +536,7 @@ class PeoplePageTest(unittest.TestCase):
 
     def test_list_and_filters(self):
         body = self.client.get("/people").get_data(as_text=True)
-        for s in ("김하늘", "Haneul Kim", "haneul.kim", "본관 7층 A-12", "slack://user?team=T0DEMO&amp;id=U001", "🌴 휴가", "📅 회의"):
+        for s in ("김하늘", "Haneul", "haneul.kim", "본관 7층 A-12", "slack://user?team=T0DEMO&amp;id=U001", "🌴 휴가", "📅 회의"):
             self.assertIn(s, body)
         self.assertNotIn("최민준", body)                                       # 비활성 = 퇴사(추정) 탭에만
         self.assertNotIn("dba-radar", body)                                    # 봇 제외
@@ -380,6 +567,21 @@ class PeoplePageTest(unittest.TestCase):
         self.assertNotIn("<th>퇴사일</th>", body)                                    # 재직자는 퇴사일 줄 없음
         body = self.client.get("/people/view?id=U004").get_data(as_text=True)      # 첫 수집 때 이미 비활성 → 모름
         self.assertIn("<th>퇴사일</th><td>모름</td>", body)
+
+    def test_hr_merge_shown(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn("HR · Slack", body)
+        self.assertIn('<a href="/people/view?id=hr:1007">한지민</a>', body)
+        self.assertIn(">HR만</span>", body)
+        self.assertIn('<td class="small">DB운영팀</td>\n    <td class="small">팀장</td>', body)    # 김하늘: HR 직책
+        self.assertIn("한지민", self.client.get("/people?f=noslack").get_data(as_text=True))
+        body = self.client.get("/people/view?id=hr:1007").get_data(as_text=True)
+        self.assertIn("출처: HR</span>", body)
+        self.assertIn("<th>HR 번호</th>", body)
+        self.assertNotIn("<th>Slack ID</th>", body)
+        body = self.client.get("/people/view?id=U001").get_data(as_text=True)
+        self.assertIn("출처: HR · Slack</span>", body)
+        self.assertIn("<th>직급</th><td>팀장</td>", body)
 
     def test_paired_name_and_reading_shown(self):
         body = self.client.get("/people").get_data(as_text=True)

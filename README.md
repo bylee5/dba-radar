@@ -404,12 +404,24 @@ python -m dbaradar.notify --test   # 각 받는 곳으로 테스트 메시지
 - 지원 종료 런타임 기준은 `lambda.deprecated_runtimes`, 임박 기준은 `lambda.ending_runtimes` 로 바꿀 수 있습니다.
 - 필요한 권한: IAM 정책의 `S3`, `Lambda` 항목 (`s3:ListAllMyBuckets` 와 버킷 설정 조회 권한, `lambda:ListFunctions`).
 
-## 사람 찾기 (Slack 프로필)
+## 사람 찾기 (사내 HR API · Slack 프로필)
 
-오른쪽 위 **👤 사람 찾기**에서 Slack 프로필로 사람을 찾습니다. 이름·영어 이름·메일·LDAP·전화·자리로 검색하고, 휴가·회의 상태와 Slack DM 링크를 함께 봅니다.
-HR API 는 나중에 같은 목록에 메일 주소 기준으로 합칠 예정입니다 (두 곳 값이 다르면 HR 우선).
+오른쪽 위 **👤 사람 찾기**에서 사내 HR API 와 Slack 프로필로 사람을 찾습니다. 이름·영어 이름·메일·LDAP·부서·직책·전화·자리로 검색하고, 휴가·회의 상태와 Slack DM 링크를 함께 봅니다.
+HR 과 Slack 은 **메일 주소**(HR `Email` · `CorpEmail` = Slack 메일)로 같은 사람을 묶고, 두 곳 값이 다르면 HR 값을 씁니다.
+메일이 안 맞아 한쪽에만 있는 사람은 **HR만** · **Slack만** 탭에서 볼 수 있습니다. HR 만 켜고 Slack 토큰이 없으면 HR 정보만 보여 줍니다.
 
-| 항목 | Slack 에서 가져오는 곳 |
+| 항목 | HR API 에서 가져오는 곳 (있으면 우선) |
+|---|---|
+| LDAP · 한글 · 영어 이름 | `UserId` · `UserName` · `EnName` |
+| 메일 · 공동체 메일 · 전화 | `Email` · `CorpEmail` · `CellPhone` |
+| 부서 · 직책 · 직급 | `DeptName` · `PositionName` · `GradeName` (`미지정` 은 비움) |
+| 외부 인력 (게스트) | `CrewSyncType` 이 `Out` 이거나 외부 인력 목록(`external_url`)에 있음 |
+| 신규 입사 · 퇴사 | 재직자 목록에 새로 나타남 · 목록에서 빠짐 — 그날을 입사일 · 퇴사일로 기록 (추정, `*`). 첫 조회는 기준점 |
+
+HR API 에는 입사일 · 퇴사일 · 자리 · 휴가가 없어서 퇴사는 "재직자 목록에서 빠진 날"로 기록합니다.
+한 번에 재직자가 30% 넘게 사라지면 API 이상으로 보고 퇴사로 기록하지 않습니다 (이전 목록 유지, 화면에 경고).
+
+| 항목 | Slack 에서 가져오는 곳 (HR 에 없는 값 · HR 을 안 쓸 때) |
 |---|---|
 | 한글 · 영어 이름 | 실명 · 표시 이름 중 한글이 들어간 것 → 한글 이름, 나머지 → 영어 이름 |
 |  | `Ben(홍길동)` · `홍길동 (Ben)` 처럼 한 칸에 함께 쓴 이름은 괄호 앞뒤로 나눔 |
@@ -502,7 +514,8 @@ dbaradar/
     client.py               API 클라이언트 · 서명 · 자격증명 (ECS RAM 역할 / OIDC / 프로파일 / 환경변수)
     base.py                 수집기 공통 (리전 미지원 · 세부 조회 권한 없음 · 화이트리스트)
     rds.py · polardb.py · mongo.py · ecs.py · dts.py
-  people/                   사람 찾기 — slack(Web API · 프로필 해석) · directory(목록 저장 · 입사/퇴사 비교)
+  people/                   사람 찾기 — hr(사내 HR API) · slack(Web API · 프로필 해석) · tenure(입사일 · 근무 개월)
+                            · directory(목록 저장 · HR/Slack 합치기 · 입사/퇴사 비교)
   notify/                   Slack 알림 — catalog(알림 항목) · alerts(데이터 항목 판정) · metrics(지표) · dedup(반복 방지) · slack(웹훅 전송)
   web/                      웹 화면 (Flask)
     core.py                 Flask 객체 · 실행 중 상태
