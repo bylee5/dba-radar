@@ -40,7 +40,7 @@
     <a href="{{ url_for('changes') }}?{{ qs(days=None, change=None, rtype=None) }}" class="{{ 'on' if ep == 'changes' }}">변경 이력</a>
   </nav>
   <div class="spacer"></div>
-  {% if has_people %}<a class="small nav-setting {{ 'on' if ep in ('people', 'person') }}" href="{{ url_for('people') }}" title="HR · Slack 프로필 — 이름 · 메일 · LDAP · 부서 · 직책 · 전화 · 자리 · 휴가 · 회의 · DM">👤 사람 찾기</a>{% endif %}
+  {% if has_people %}<a class="small nav-setting {{ 'on' if ep in ('people', 'person') }}" href="{{ url_for('people') }}" title="HR · Slack 프로필 — 이름 · 메일 · LDAP · 부서 · 직책 · 전화 · 자리 · 휴가 · 회의 · DM">👤 구성원</a>{% endif %}
   <a class="small nav-setting {{ 'on' if (ep or '').startswith('notify_settings') }}" href="{{ url_for('notify_settings') }}" title="Slack 알림 · 반복 방지 규칙">⚙ 알림 설정</a>
   {% if has_audit %}<a class="small nav-setting {{ 'on' if ep == 'audit' }}" href="{{ url_for('audit') }}" title="사이트 접속 기록 (IP · 조회 · 변경)">📜 감사 로그</a>{% endif %}
   {% if demo %}<span class="badge warn" title="AWS 를 호출하지 않는 샘플 데이터">DEMO</span>{% endif %}

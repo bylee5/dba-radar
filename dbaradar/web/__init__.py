@@ -85,7 +85,7 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
         core.NOTIFIER.start_metric_loop(lambda: core.SERVICE.snapshot(), lambda name: core.SERVICE._acct(name))
     # 알림 'DB 로그 오류': 인벤토리 '오류' 링크와 같은 조회 결과(캐시)를 함께 씀
     core.NOTIFIER.db_log_source = inventory.db_log_error_summary
-    # 사람 찾기 (HR API · Slack 프로필): 설정에 people 이 있을 때만. 데모는 가짜 HR · Slack 응답으로 바로 한 번 조회
+    # 구성원 (HR API · Slack 프로필): 설정에 people 이 있을 때만. 데모는 가짜 HR · Slack 응답으로 바로 한 번 조회
     if demo:
         from ..demo import FakeHr, FakeSlack
         core.PEOPLE = Directory(cfg, os.path.join("data", "demo"), client_factory=FakeSlack, hr_client_factory=FakeHr)

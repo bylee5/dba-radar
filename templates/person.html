@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ p.name_ko or p.name_en or p.key }} · 사람 찾기{% endblock %}
+{% block title %}{{ p.name_ko or p.name_en or p.key }} · 구성원{% endblock %}
 {% from "_macros.html" import face %}
 {% block content %}
-<p class="small"><a href="{{ url_for('people') }}">← 사람 찾기</a></p>
+<p class="small"><a href="{{ url_for('people') }}">← 구성원</a></p>
 <h1>{{ p.name_ko or p.display_name or p.name_en or p.key }}
   {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}){% endif %}</span>{% endif %}
   {% if p.deleted %}<span class="badge off">퇴사(추정)</span>{% endif %}

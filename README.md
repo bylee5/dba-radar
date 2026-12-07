@@ -404,10 +404,11 @@ python -m dbaradar.notify --test   # 각 받는 곳으로 테스트 메시지
 - 지원 종료 런타임 기준은 `lambda.deprecated_runtimes`, 임박 기준은 `lambda.ending_runtimes` 로 바꿀 수 있습니다.
 - 필요한 권한: IAM 정책의 `S3`, `Lambda` 항목 (`s3:ListAllMyBuckets` 와 버킷 설정 조회 권한, `lambda:ListFunctions`).
 
-## 사람 찾기 (사내 HR API · Slack 프로필)
+## 구성원 (사내 HR API · Slack 프로필)
 
-오른쪽 위 **👤 사람 찾기**에서 사내 HR API 와 Slack 프로필로 사람을 찾습니다. 이름·영어 이름·메일·LDAP·부서·직책·전화·자리로 검색하고, 휴가·회의 상태와 Slack DM 링크를 함께 봅니다.
+오른쪽 위 **👤 구성원**에서 사내 HR API 와 Slack 프로필로 구성원을 찾습니다. 이름·영어 이름·메일·LDAP·부서·직책·전화·자리로 검색하고, 휴가·회의 상태와 Slack DM 링크를 함께 봅니다.
 HR 과 Slack 은 **메일 주소**(HR `Email` · `CorpEmail` = Slack 메일)로 같은 사람을 묶고, 두 곳 값이 다르면 HR 값을 씁니다.
+목록은 **부서별로 모아서** 보여 줍니다 (부서 이름순, 부서 안에서는 대표 → 이사 → 그룹장 → 팀장 → 팀원 → 이름순). [부서만 보기]로 접을 수 있고, 열 제목을 누르면 부서 안에서만 정렬합니다.
 메일이 안 맞아 한쪽에만 있는 사람은 **HR만** · **Slack만** 탭에서 볼 수 있습니다. HR 만 켜고 Slack 토큰이 없으면 HR 정보만 보여 줍니다.
 
 | 항목 | HR API 에서 가져오는 곳 (있으면 우선) |
@@ -515,7 +516,7 @@ dbaradar/
     client.py               API 클라이언트 · 서명 · 자격증명 (ECS RAM 역할 / OIDC / 프로파일 / 환경변수)
     base.py                 수집기 공통 (리전 미지원 · 세부 조회 권한 없음 · 화이트리스트)
     rds.py · polardb.py · mongo.py · ecs.py · dts.py
-  people/                   사람 찾기 — hr(사내 HR API) · slack(Web API · 프로필 해석) · tenure(입사일 · 근무 개월)
+  people/                   구성원 — hr(사내 HR API) · slack(Web API · 프로필 해석) · tenure(입사일 · 근무 개월)
                             · directory(목록 저장 · HR/Slack 합치기 · 입사/퇴사 비교)
   notify/                   Slack 알림 — catalog(알림 항목) · alerts(데이터 항목 판정) · metrics(지표) · dedup(반복 방지) · slack(웹훅 전송)
   web/                      웹 화면 (Flask)

@@ -485,3 +485,4 @@ table.policy tr.st-off td { color: var(--muted); }
   font-weight: 600; }
 span.pp-thumb.pp-initial { font-size: 11px; }
 span.pp-photo.pp-initial { font-size: 56px; }
+tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); padding-top: 8px; }

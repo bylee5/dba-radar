@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import toolbar, face %}
-{% block title %}사람 찾기{% endblock %}
+{% block title %}구성원{% endblock %}
 {% set show_leave = filt in ('left', 'all') %}
 {% macro status_cell(r) -%}
   {%- if r.deleted %}<span class="badge off">퇴사(추정)</span>
@@ -15,13 +15,13 @@
 {% set synced = [] %}
 {%- if d.hr_enabled and d.state.hr_synced_at %}{% set _ = synced.append('HR 조회 ' ~ (d.state.hr_synced_at|dt_epoch)) %}{% endif %}
 {%- if d.slack_on and d.state.synced_at %}{% set _ = synced.append('Slack 조회 ' ~ (d.state.synced_at|dt_epoch)) %}{% endif %}
-<h1>사람 찾기 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
+<h1>구성원 <span class="muted small">{{ synced|join(' · ') if synced else (d.sources or 'Slack') }}</span></h1>
 
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
 
 {% if not d.enabled %}
 <div class="notice">
-  사람 찾기가 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, 토큰을 환경변수(<code>HR_API_TOKEN</code> · <code>SLACK_BOT_TOKEN</code>)로 설정한 뒤 다시 시작하세요.
+  구성원 화면이 꺼져 있습니다. <code>config.yaml</code> 에 아래처럼 추가하고, 토큰을 환경변수(<code>HR_API_TOKEN</code> · <code>SLACK_BOT_TOKEN</code>)로 설정한 뒤 다시 시작하세요.
   <pre class="small">people:
   hr:                                   # 사내 HR API (없으면 Slack 만)
     active_url: https://.../v1/user/list/active
@@ -60,12 +60,19 @@
 {%- else %} 퇴사는 Slack 계정 비활성화로 추정합니다.{% endif %} 입사일 · 퇴사일의 * 는 목록에 처음 나타나거나 빠진 날로 추정한 값입니다.</span>
 
 {{ toolbar('pp', '표 안에서 검색...') }}
+{% if rows %}<p class="small"><span class="seg small fold-all"><a href="#" data-fold-all="pp" data-v="open">모두 펼치기</a><a href="#" data-fold-all="pp" data-v="close">부서만 보기</a></span></p>{% endif %}
 <div class="scroll">
 <table class="grid sortable" id="pp">
   <thead><tr><th>이름</th><th>영어 이름</th><th>LDAP</th><th>메일</th><th>전화</th><th>자리</th><th>부서/직책</th><th>입사일</th>{% if show_leave %}<th>퇴사일</th>{% endif %}<th>근무</th><th>상태</th><th>Slack</th></tr></thead>
   <tbody>
   {% for r in rows %}
-  <tr>
+  {% set grp = r.dept or '-' %}
+  {% if loop.changed(grp) %}
+  <tr class="grp-head" data-group="{{ grp }}" data-lead="1"><td colspan="{{ 12 if show_leave else 11 }}">
+    <button type="button" class="fold-btn" data-fold="{{ grp }}" title="접기/펼치기">▾</button>
+    <b>{{ r.dept or '부서 없음' }}</b> <span class="muted small">{{ rows|selectattr('dept', 'equalto', r.dept)|list|length }}명</span></td></tr>
+  {% endif %}
+  <tr data-group="{{ grp }}">
     <td class="nowrap">{{ face(r, 'pp-thumb') }} <a href="{{ url_for('person', id=r.key) }}">{{ r.name_ko or r.display_name or r.name_en or r.key }}</a>
       {% if r.new %} <span class="badge ok" title="최근 {{ d.new_days }}일 안에 처음 나타남">신규</span>{% endif %}
       {% if r.guest %} <span class="badge off" title="{{ 'HR 외부 인력' if r.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">게스트</span>{% endif %}

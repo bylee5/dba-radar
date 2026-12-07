@@ -1,4 +1,4 @@
-"""사람 찾기: HR API · Slack 프로필로 사람 목록을 만들고, 주기적으로 받아서 입사 · 퇴사를 가려낸다.
+"""구성원: HR API · Slack 프로필로 사람 목록을 만들고, 주기적으로 받아서 입사 · 퇴사를 가려낸다.
 
   HR API (people.hr)       이름 · LDAP · 부서 · 직책 · 직급 · 전화 · 내부/외부   refresh_minutes 마다 재직자 목록
 
@@ -33,6 +33,8 @@ MEETING = {"emojis": [":spiral_calendar_pad:", ":calendar:", ":date:", ":busts_i
 FILTERS = [("", "재직"), ("new", "신규 입사"), ("left", "퇴사(추정)"), ("vacation", "휴가"), ("meeting", "회의"),
            ("guest", "게스트"), ("all", "전체")]
 HR_FILTERS = [("noslack", "HR만"), ("nohr", "Slack만")]  # HR 을 켰을 때만: 메일이 안 맞아 한쪽에만 있는 사람
+# 부서 안에서 이 순서로 (나머지는 그 뒤, 이름순)
+ROLE_ORDER = ["대표", "CEO", "CTO", "부사장", "전무", "상무", "이사", "실장", "그룹장", "센터장", "팀장", "파트장", "리더", "팀원"]
 MAX_HR_DROP = 0.3  # 한 번에 재직자 30% 넘게 사라지면 API 이상으로 보고 퇴사 처리하지 않음
 BLANK = {"slack_id": "", "team_id": "", "email": "", "name_ko": "", "name_en": "", "name_en_ko": "", "display_name": "",
          "title": "", "phone": "", "deleted": False, "guest": False, "bot": False, "tz": "", "avatar": "", "photo": "",
@@ -384,7 +386,15 @@ class Directory:
         if q:
             words = q.lower().split()
             rows = [r for r in rows if all(w in self._haystack(r) for w in words)]
-        return sorted(rows, key=lambda r: (r["name_ko"] or r["name_en"] or r["display_name"] or "~").lower())
+        return sorted(rows, key=self.sort_key)
+
+    @staticmethod
+    def sort_key(r: dict) -> tuple:
+        """부서별로 모아서 (부서 없음은 맨 뒤) → 부서 안에서는 직책 순 → 이름순."""
+        role = r.get("role") or ""
+        rank = ROLE_ORDER.index(role) if role in ROLE_ORDER else len(ROLE_ORDER)
+        return (not r.get("dept"), (r.get("dept") or "").lower(), rank,
+                (r["name_ko"] or r["name_en"] or r["display_name"] or "~").lower())
 
     @staticmethod
     def _haystack(r: dict) -> str:

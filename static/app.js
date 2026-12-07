@@ -7,7 +7,7 @@
     const t = document.getElementById(id);
     const c = document.querySelector(`.tcount[data-table="${id}"]`);
     if (!t || !c) return;
-    const rows = $$("tbody tr", t);
+    const rows = $$("tbody tr", t).filter(r => !r.classList.contains("grp-head"));  // 부서 머리 줄은 건수에서 뺌
     const shown = rows.filter(r => !r.classList.contains("hide")).length;
     c.textContent = shown === rows.length ? `${rows.length}건` : `${shown} / ${rows.length}건`;
   }
@@ -54,6 +54,16 @@
           if (typeof x === "number" && typeof y === "number") return asc ? x - y : y - x;
           return asc ? String(x).localeCompare(String(y), "ko") : String(y).localeCompare(String(x), "ko");
         };
+        const heads = rows.filter(r => r.classList.contains("grp-head"));
+        if (heads.length) {
+          // 부서 묶음: 묶음 순서는 그대로 두고 각 부서 안에서만 정렬
+          heads.forEach(h => {
+            const members = rows.filter(r => r.dataset.group === h.dataset.group && r !== h).sort(cmp);
+            tbody.appendChild(h);
+            members.forEach(r => tbody.appendChild(r));
+          });
+          return;
+        }
         if (rows.some(r => r.dataset.group)) {
           // 클러스터 묶음: 묶음의 대표 행(클러스터) 기준으로 정렬하고 멤버는 그 아래 원래 순서대로
           const groups = new Map();
@@ -108,7 +118,7 @@
       const esc = s => `"${s.replace(/\s+/g, " ").trim().replace(/"/g, '""')}"`;
       const lines = [];
       $$("tr", t).forEach(tr => {
-        if (tr.classList.contains("hide")) return;
+        if (tr.classList.contains("hide") || tr.classList.contains("grp-head")) return;  // 부서 머리 줄 제외
         // 한 줄로 줄인 값(.one, +N)과 〃(클러스터와 동일)은 CSV 에 전체 값으로
         const full = c => {
           const one = c.querySelector(".one[title]");

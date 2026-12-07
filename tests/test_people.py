@@ -1,4 +1,4 @@
-"""사람 찾기: Slack 사용자 조회 · 입사 · 퇴사 비교 · 화면 (실제 Slack 에는 접속하지 않음)."""
+"""구성원: Slack 사용자 조회 · 입사 · 퇴사 비교 · 화면 (실제 Slack 에는 접속하지 않음)."""
 import os
 import re
 import tempfile
@@ -309,6 +309,17 @@ class HrDirectoryTest(unittest.TestCase):
         self.assertEqual([r["key"] for r in d.people(q="인프라운영팀")], ["hr:7"])
         self.assertIn(("noslack", "HR만"), d.filters)
 
+    def test_sorted_by_department_then_role(self):
+        self.hr.rows = [hr_row(1, "a", "가팀원", "", "a@example.com", dept="B팀", pos="팀원"),
+                        hr_row(2, "b", "나팀장", "", "b@example.com", dept="B팀", pos="팀장"),
+                        hr_row(3, "c", "다팀원", "", "c@example.com", dept="A팀", pos="팀원"),
+                        hr_row(4, "d", "라외부", "", "d@example.com", dept="", pos="미지정"),
+                        hr_row(5, "e", "마그룹장", "", "e@example.com", dept="B팀", pos="그룹장")]
+        d = self.make(slack=False)
+        with mock.patch.dict(os.environ, {"SLACK_BOT_TOKEN": ""}):
+            d.sync()
+            self.assertEqual([r["name_ko"] for r in d.people()], ["다팀원", "마그룹장", "나팀장", "가팀원", "라외부"])
+
     def test_hr_join_leave(self):
         d = self.make()
         d.sync()
@@ -548,7 +559,7 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people?q=seoyeon").get_data(as_text=True)
         self.assertIn("박서연", body)
         self.assertNotIn("이도윤", body)
-        self.assertIn("사람 찾기", self.client.get("/").get_data(as_text=True))   # 메뉴
+        self.assertIn("구성원", self.client.get("/").get_data(as_text=True))   # 메뉴
 
     def test_person_detail_live(self):
         r = self.client.get("/people/view?id=U003")
@@ -573,6 +584,19 @@ class PeoplePageTest(unittest.TestCase):
         self.assertNotIn("<th>퇴사일</th>", body)                                    # 재직자는 퇴사일 줄 없음
         body = self.client.get("/people/view?id=U004").get_data(as_text=True)      # 첫 수집 때 이미 비활성 → 모름
         self.assertIn("<th>퇴사일</th><td>모름</td>", body)
+
+    def test_grouped_by_department(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn("<h1>구성원 ", body)
+        self.assertIn("👤 구성원", body)
+        self.assertNotIn("사람 찾기", body)
+        heads = re.findall(r'<tr class="grp-head" data-group="([^"]+)"', body)
+        self.assertEqual(heads, ["DB운영팀", "백엔드개발팀", "인프라운영팀", "플랫폼팀", "협력사"])   # 부서 이름순
+        db = body.split('data-group="DB운영팀" data-lead="1"')[1].split('class="grp-head"')[0]
+        self.assertIn("2명</span>", db)
+        self.assertLess(db.index("김하늘"), db.index("정우진"))                                  # 팀장이 팀원보다 먼저
+        self.assertEqual(body.count('<tr data-group="DB운영팀">'), 2)
+        self.assertIn('data-fold-all="pp" data-v="close">부서만 보기', body)
 
     def test_hr_merge_shown(self):
         body = self.client.get("/people").get_data(as_text=True)
@@ -625,7 +649,7 @@ class PeoplePageTest(unittest.TestCase):
         try:
             body = self.client.get("/people").get_data(as_text=True)
             self.assertIn("SLACK_BOT_TOKEN", body)
-            self.assertNotIn("👤 사람 찾기", body)                             # 꺼져 있으면 메뉴 숨김
+            self.assertNotIn("👤 구성원", body)                             # 꺼져 있으면 메뉴 숨김
         finally:
             core.PEOPLE = saved
 
