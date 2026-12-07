@@ -7,7 +7,7 @@
   {% if p.name_en and p.name_ko %}<span class="muted">{{ p.name_en }}{% if p.name_en_ko %} ({{ p.name_en_ko }}{{ '*' if p.name_en_ko_src == 'rule' }}){% endif %}</span>{% endif %}
   {% if p.deleted %}<span class="badge off">퇴사(추정)</span>{% endif %}
   {% if p.new %}<span class="badge ok">신규</span>{% endif %}
-  {% if p.guest %}<span class="badge off">{{ '외부 인력' if p.src_hr else '게스트' }}</span>{% endif %}
+  {% if p.guest %}<span class="badge off" title="{{ 'HR 외부 인력' if p.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">외부 인력</span>{% endif %}
   {% if d.hr_enabled %}<span class="muted small">출처: {{ 'HR' if p.src_hr }}{{ ' · ' if p.src_hr and p.src_slack }}{{ 'Slack' if p.src_slack }}</span>{% endif %}</h1>
 {% if err %}<p class="notice bad">지금 상태를 Slack 에서 읽지 못했습니다 — {{ err }} (마지막으로 받은 값을 보여 줍니다)</p>{% endif %}
 

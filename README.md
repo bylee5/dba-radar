@@ -416,7 +416,7 @@ HR 과 Slack 은 **메일 주소**(HR `Email` · `CorpEmail` = Slack 메일)로 
 | LDAP · 한글 · 영어 이름 | `UserId` · `UserName` · `EnName` |
 | 메일 · 공동체 메일 · 전화 | `Email` · `CorpEmail` · `CellPhone` |
 | 부서 · 직책 · 직급 | `DeptName` · `PositionName` · `GradeName` (`미지정` 은 비움) |
-| 외부 인력 (게스트) | `CrewSyncType` 이 `Out` 이거나 외부 인력 목록(`external_url`)에 있음 |
+| 외부 인력 | `CrewSyncType` 이 `Out` 이거나 외부 인력 목록(`external_url`)에 있음 |
 | 신규 입사 · 퇴사 | 재직자 목록에 새로 나타남 · 목록에서 빠짐 — 그날을 입사일 · 퇴사일로 기록 (추정, `*`). 첫 조회는 기준점 |
 
 HR API 에는 입사일 · 퇴사일 · 자리 · 휴가가 없어서 퇴사는 "재직자 목록에서 빠진 날"로 기록합니다.

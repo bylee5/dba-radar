@@ -79,7 +79,7 @@
       <a href="{{ url_for('person', id=r.key) }}">{{ r.name_ko or r.display_name or r.name_en or r.key }}</a>
       {%- if r.name_en and r.name_en != r.name_ko %} <span class="pp-en">{{ r.name_en }}{% if r.name_en_ko and r.name_en_ko != r.name_en %} <span class="muted small" title="{{ r.name_en_ko_label }}">({{ r.name_en_ko }}{{ '*' if r.name_en_ko_src == 'rule' }})</span>{% endif %}</span>{% endif %}
       {%- if r.new %} <span class="badge ok" title="최근 {{ d.new_days }}일 안에 처음 나타남">신규</span>{% endif %}
-      {%- if r.guest %} <span class="badge off" title="{{ 'HR 외부 인력' if r.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">게스트</span>{% endif %}
+      {%- if r.guest %} <span class="badge off" title="{{ 'HR 외부 인력' if r.src_hr else 'Slack 게스트 (외부 협력사 등)' }}">외부</span>{% endif %}
       {%- if d.hr_enabled and not r.src_slack %} <span class="badge off" title="HR 에만 있음 (메일이 같은 Slack 계정 없음)">HR만</span>{% endif %}
       {%- if d.hr_enabled and not r.src_hr %} <span class="badge off" title="Slack 에만 있음 (메일이 같은 HR 재직자 없음)">Slack만</span>{% endif %}
       {%- set st = status_cell(r)|trim %}{% if st %} {{ st }}{% endif %}

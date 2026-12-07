@@ -32,7 +32,7 @@ VACATION = {"emojis": [":palm_tree:", ":beach_with_umbrella:", ":desert_island:"
 MEETING = {"emojis": [":spiral_calendar_pad:", ":calendar:", ":date:", ":busts_in_silhouette:"],
            "keywords": ["회의", "미팅", "meeting", "in a meeting", "on a call", "통화"]}
 FILTERS = [("", "재직"), ("new", "신규 입사"), ("left", "퇴사(추정)"), ("vacation", "휴가"), ("meeting", "회의"),
-           ("guest", "게스트"), ("all", "전체")]
+           ("guest", "외부 인력"), ("all", "전체")]
 HR_FILTERS = [("noslack", "HR만"), ("nohr", "Slack만")]
 GUESS_FILTER = ("guess", "읽기 추정")  # 영어 이름의 한글 읽기를 철자 규칙으로 추정한 사람 (확인 · 직접 지정용)  # HR 을 켰을 때만: 메일이 안 맞아 한쪽에만 있는 사람
 # 부서 안에서 이 순서로 (나머지는 그 뒤, 이름순)

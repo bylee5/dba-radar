@@ -726,6 +726,12 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people").get_data(as_text=True)
         self.assertIn("재직은 HR 재직 목록 기준", body)
         self.assertIn('class="on">재직 6</a>', body)                               # 데모: Slack 6명 중 HR 재직 6명 (최민준은 비활성)
+        self.assertIn('href="?f=guest" class="">외부 인력 1</a>', body)              # "게스트" 대신 "외부 인력"
+        self.assertNotIn("게스트 1", body)
+        row = body.split('view?id=U005"')[1].split("</td>")[0]
+        self.assertIn('title="HR 외부 인력">외부</span>', row)
+        body = self.client.get("/people/view?id=U005").get_data(as_text=True)
+        self.assertIn('title="HR 외부 인력">외부 인력</span>', body)
 
     def test_reading_guess_filter_page(self):
         body = self.client.get("/people").get_data(as_text=True)
