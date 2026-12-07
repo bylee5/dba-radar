@@ -4,11 +4,13 @@ import re
 import tempfile
 import time
 import unittest
+from datetime import date, timedelta, timezone
 from unittest import mock
 
 from tests import ROOT  # noqa: F401
 from dbaradar.people import Directory, SlackApiError, SlackClient
 from dbaradar.people.slack import custom_fields, normalize, photo_of, split_names, split_title, status_of
+from dbaradar.people.tenure import months_between, months_text, parse_date, tenure
 
 LABELS = {"F1": "LDAP", "F2": "자리"}
 
@@ -145,6 +147,44 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(status_of({"status_text": "연차", "status_expiration": 0}, now=200)["text"], "연차")
 
 
+class TenureTest(unittest.TestCase):
+    KST = timezone(timedelta(hours=9))
+
+    def test_parse_date(self):
+        for s in ("2019-03-04", "2019.3.4", "2019/03/04", "20190304", "2019년 3월 4일", " 2019. 03. 04 "):
+            self.assertEqual(parse_date(s), date(2019, 3, 4), s)
+        for s in ("", None, "2019-13-01", "2019-02-30", "작년 봄", "03/04/2019"):
+            self.assertIsNone(parse_date(s), s)
+
+    def test_months(self):
+        self.assertEqual(months_between(date(2024, 1, 15), date(2024, 3, 14)), 1)   # 꽉 찬 달만
+        self.assertEqual(months_between(date(2024, 1, 15), date(2024, 3, 15)), 2)
+        self.assertEqual(months_between(date(2024, 3, 1), date(2024, 1, 1)), 0)     # 거꾸로면 0
+        self.assertEqual([months_text(n) for n in (None, 0, 5, 12, 38)],
+                         ["", "1개월 미만", "5개월", "1년", "3년 2개월"])
+
+    def test_sources(self):
+        today = date(2026, 12, 7)
+        t = tenure({"hire_date": "2023-01-02"}, "2020-01-01", 1_700_000_000, None, False, today, self.KST)
+        self.assertEqual((t["hire_date"], t["hire_src"], t["months"], t["months_text"]),
+                         ("2023-01-02", "프로필", 47, "3년 11개월"))                        # 사용자 정의 필드 우선
+        t = tenure({}, "2020-01-01", None, None, False, today, self.KST)
+        self.assertEqual((t["hire_date"], t["hire_src"]), ("2020-01-01", "프로필"))          # start_date
+        t = tenure({}, "", 1_767_225_600, None, False, today, self.KST)                     # 2026-01-01 KST 09:00
+        self.assertEqual((t["hire_date"], t["hire_src"], t["months"]), ("2026-01-01", "Slack 처음 확인 (추정)", 11))
+        t = tenure({}, "", None, None, False, today, self.KST)
+        self.assertEqual((t["hire_date"], t["months"], t["months_text"]), ("", None, ""))
+        # 퇴사: 필드 → 비활성 확인일. 퇴사일을 모르면 개월 수도 비움
+        t = tenure({"hire_date": "2019-09-02", "leave_date": "2026-10-31"}, "", None, None, True, today, self.KST)
+        self.assertEqual((t["leave_date"], t["leave_src"], t["months"]), ("2026-10-31", "프로필", 85))
+        t = tenure({"hire_date": "2019-09-02"}, "", None, 1_788_000_000, True, today, self.KST)
+        self.assertEqual((t["leave_src"], t["months"]), ("Slack 비활성 확인 (추정)", 83))      # 2026-08-30 비활성 확인
+        t = tenure({"hire_date": "2019-09-02"}, "", None, None, True, today, self.KST)
+        self.assertEqual((t["leave_date"], t["months"]), ("", None))
+        t = tenure({"hire_date": "2026-01-01", "leave_date": "2027-03-31"}, "", None, None, False, today, self.KST)
+        self.assertEqual(t["months"], 11)                                                  # 퇴사 예정일이 미래면 오늘까지
+
+
 class DirectoryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -191,6 +231,27 @@ class DirectoryTest(unittest.TestCase):
         self.assertFalse(d.get("U3", live=False)[0]["new"])                  # new_days(30일) 지나면 신규 아님
         d2 = self.make()                                                     # 저장된 상태를 다시 읽음
         self.assertEqual(len(d2.changes(3650)), 4)
+
+    def test_hire_leave_dates(self):
+        self.fake.labels = {**LABELS, "F3": "입사일"}
+        self.fake.fields = {"U1": {"F3": {"value": "2018.03.02"}}}
+        d = self.make(slack={"fields": {"ldap": "LDAP", "hire_date": "입사일"}})
+        d.sync()
+        u1, u2 = d.get("U1", live=False)[0], d.get("U2", live=False)[0]
+        self.assertEqual((u1["hire_date"], u1["hire_src"]), ("2018-03-02", "프로필"))
+        self.assertNotIn("hire_date", u1["extra"])
+        self.assertEqual((u2["hire_date"], u2["months"]), ("", None))           # 첫 수집 때부터 있던 사람은 모름
+        self.now[0] += 40 * 86400
+        self.fake.members.append(member("U3", "박서연", email="seo@example.com"))
+        d.sync()
+        u3 = d.get("U3", live=False)[0]
+        self.assertEqual((u3["hire_src"], u3["months"]), ("Slack 처음 확인 (추정)", 0))
+        self.now[0] += 70 * 86400
+        self.fake.members = [m for m in self.fake.members if m["id"] != "U3"]
+        d.sync()
+        self.now[0] += 100 * 86400                                              # 퇴사 뒤로는 개월 수가 늘지 않음
+        u3 = d.get("U3", live=False)[0]
+        self.assertEqual((u3["leave_src"], u3["months"]), ("Slack 비활성 확인 (추정)", 2))
 
     def test_fields_and_status(self):
         d = self.make()
@@ -305,6 +366,20 @@ class PeoplePageTest(unittest.TestCase):
         self.assertIn("● 활성", body)
         self.assertIn("seoyeon.park@example.com", body)
         self.assertEqual(self.client.get("/people/view?id=nope").status_code, 404)
+
+    def test_hire_leave_months_shown(self):
+        body = self.client.get("/people").get_data(as_text=True)
+        self.assertIn("<th>입사일</th><th>근무</th>", body)                       # 재직 목록엔 퇴사일 칸 없음
+        self.assertIn('title="프로필">2018-03-02</td>', body)
+        self.assertRegex(body, r'data-v="\d+">\d+년( \d+개월)?</td>')
+        body = self.client.get("/people?f=left").get_data(as_text=True)
+        self.assertIn("<th>입사일</th><th>퇴사일</th><th>근무</th>", body)
+        body = self.client.get("/people/view?id=U006").get_data(as_text=True)
+        self.assertIn('2023-01-02</span> <span class="muted small">(프로필)', body)    # "2023년 1월 2일" 도 읽음
+        self.assertIn("오늘까지", body)
+        self.assertNotIn("<th>퇴사일</th>", body)                                    # 재직자는 퇴사일 줄 없음
+        body = self.client.get("/people/view?id=U004").get_data(as_text=True)      # 첫 수집 때 이미 비활성 → 모름
+        self.assertIn("<th>퇴사일</th><td>모름</td>", body)
 
     def test_paired_name_and_reading_shown(self):
         body = self.client.get("/people").get_data(as_text=True)

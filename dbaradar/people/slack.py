@@ -200,6 +200,7 @@ def normalize(member: dict, team_id: str = "") -> dict:
         "tz": member.get("tz") or "",
         "avatar": p.get("image_72") or p.get("image_48") or "",
         "photo": photo_of(p),
+        "start_date": str(p.get("start_date") or "").strip(),  # HR 연동된 워크스페이스에서만
         "status_raw": {"status_text": p.get("status_text"), "status_emoji": p.get("status_emoji"),
                        "status_expiration": p.get("status_expiration")},
         "fields": {},

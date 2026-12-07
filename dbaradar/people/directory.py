@@ -17,8 +17,10 @@ import json
 import os
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 from .slack import SlackApiError, SlackClient, custom_fields, normalize, split_title, status_of
+from .tenure import tenure
 
 VACATION = {"emojis": [":palm_tree:", ":beach_with_umbrella:", ":desert_island:", ":airplane:", ":face_with_thermometer:"],
             "keywords": ["휴가", "연차", "반차", "병가", "vacation", "out of office", "ooo", "pto", "off"]}
@@ -60,6 +62,7 @@ class Directory:
         self.new_days = max(1, int(conf.get("new_days") or 30))
         self.vacation = {**VACATION, **(conf.get("vacation") or {})}
         self.meeting = {**MEETING, **(conf.get("meeting") or {})}
+        self.tz = timezone(timedelta(hours=float((cfg or {}).get("display_utc_offset_hours", 9))))
         self.path = os.path.join(data_dir, "people.json")
         self.client_factory = client_factory or (lambda token: SlackClient(token, sleep=sleep))
         self.clock, self.sleep = clock, sleep
@@ -208,10 +211,13 @@ class Directory:
         team, sid = p.get("team_id", ""), p.get("slack_id", "")
         fs = p.get("first_seen")
         dept, role = split_title(p.get("title", ""))
-        return {**p, "dept": dept, "role": role, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
+        ten = tenure(fields, p.get("start_date", ""), fs, p.get("left_at"), bool(p.get("deleted")),
+                     datetime.fromtimestamp(now, self.tz).date(), self.tz)
+        return {**p, **ten, "dept": dept, "role": role, "ldap": ldap, "ldap_guess": ldap_guess, "seat": fields.get("seat", ""),
                 "name_en_ko": fields.get("name_en_ko") or p.get("name_en_ko", ""),
                 "phone": fields.get("phone") or p.get("phone", ""), "extra": {k: v for k, v in fields.items()
-                                                                            if k not in ("ldap", "seat", "phone", "name_en_ko")},
+                                                                            if k not in ("ldap", "seat", "phone", "name_en_ko",
+                                                                                         "hire_date", "leave_date")},
                 "status": st, "vacation": _match(st["text"], st["emoji"], self.vacation),
                 "meeting": _match(st["text"], st["emoji"], self.meeting),
                 "new": bool(fs and now - fs < self.new_days * 86400 and not p.get("deleted")),

@@ -23,7 +23,7 @@ DEMO_CONFIG = {
                "log_group_prefixes": ["/ec2/db/"], "log_group_patterns": []},
     "route53": {"include_public_zones": False, "record_types": ["A", "AAAA", "CNAME"]},
     "logs": {"extra_prefixes": [], "include_dms": True},
-    "people": {"slack": {"fields": {"ldap": "LDAP", "seat": "자리"}}},
+    "people": {"slack": {"fields": {"ldap": "LDAP", "seat": "자리", "hire_date": "입사일", "leave_date": "퇴사일"}}},
 }
 
 
@@ -968,7 +968,10 @@ def demo_ali_call(self, product, region, action, params=None):
 
 # ----------------------------------------------------------------------------- 사람 찾기 (Slack 가짜 응답)
 # 가상의 인물 (실제 사람 아님)
-_SLACK_FIELDS = {"Xf01": "LDAP", "Xf02": "자리", "Xf03": "내선"}
+_SLACK_FIELDS = {"Xf01": "LDAP", "Xf02": "자리", "Xf03": "내선", "Xf04": "입사일", "Xf05": "퇴사일"}
+# 입사일 · 퇴사일 (Slack 프로필 사용자 정의 필드 — 적지 않은 사람도 있음)
+_SLACK_DATES = {"U001": ("2018-03-02", ""), "U002": ("2021.07.01", ""), "U003": ("2024-11-18", ""),
+                "U006": ("2023년 1월 2일", "")}
 _SLACK_PEOPLE = [
     # id, 실명, 표시 이름, 메일, 직함, 전화, 상태 텍스트, 상태 이모지, LDAP, 자리, 비활성, 게스트
     ("U001", "김하늘", "Haneul Kim", "haneul.kim@example.com", "DBA", "010-0000-0001", "", "", "haneul.kim", "본관 7층 A-12", False, False),
@@ -1006,7 +1009,9 @@ class FakeSlack:
                 **({"image_72": _demo_photo(_SLACK_PHOTO_BG[sid]), "image_512": _demo_photo(_SLACK_PHOTO_BG[sid])}
                    if sid in _SLACK_PHOTO_BG else {}),
                 "status_text": st, "status_emoji": emo, "status_expiration": 0,
-                "fields": {"Xf01": {"value": ldap}, "Xf02": {"value": seat}, "Xf03": {"value": f"7{sid[-3:]}"}}}
+                "fields": {"Xf01": {"value": ldap}, "Xf02": {"value": seat}, "Xf03": {"value": f"7{sid[-3:]}"},
+                           "Xf04": {"value": _SLACK_DATES.get(sid, ("", ""))[0]},
+                           "Xf05": {"value": _SLACK_DATES.get(sid, ("", ""))[1]}}}
 
     def users(self):
         out = [{"id": r[0], "team_id": "T0DEMO", "deleted": r[10], "is_restricted": r[11], "is_bot": False,

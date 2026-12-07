@@ -222,6 +222,7 @@ checks:                         # 권장사항 > 자체 점검 기준
 #   slack:
 #     token_env: SLACK_BOT_TOKEN  # Bot Token 은 환경변수로만
 #     fields: {ldap: LDAP, seat: 자리}   # Slack 프로필 사용자 정의 필드 이름
+#     # fields: {ldap: LDAP, seat: 자리, hire_date: 입사일, leave_date: 퇴사일}   # 입사일 · 퇴사일 필드가 있으면
 #     # ldap_from_email: true     # LDAP 필드가 없으면 메일 앞부분으로
 #   refresh_minutes: 60
 #   new_days: 30
