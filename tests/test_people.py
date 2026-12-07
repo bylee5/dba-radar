@@ -695,8 +695,8 @@ class PeoplePageTest(unittest.TestCase):
         body = self.client.get("/people").get_data(as_text=True)
         head = re.search(r"<thead><tr>(.*?)</tr></thead>", body).group(1)
         self.assertEqual(re.findall(r"<th>([^<]+)</th>", head),
-                         ["이름", "메일 / LDAP", "전화", "자리", "부서/직책", "입사일", "근무"])   # 영어 이름 · 상태 · Slack · LDAP 칸 없음
-        self.assertIn('colspan="7"', body)
+                         ["이름", "메일 / LDAP", "전화 / 자리", "부서/직책", "입사일", "근무"])   # 영어 이름 · 상태 · Slack · LDAP · 자리 칸 없음
+        self.assertIn('colspan="6"', body)
         row = body.split("view?id=U006\"")[1].split("</td>")[0]                       # 정우진 행의 이름 칸
         self.assertIn('class="pp-en">Chris', row)                              # 영어 이름 (읽기)
         self.assertIn("(크리스)", row)
@@ -705,20 +705,18 @@ class PeoplePageTest(unittest.TestCase):
         self.assertTrue(any("🌴 휴가" in c or "📅 회의" in c for c in cells))      # 상태도 같은 칸
         self.assertIn('<th>입사일</th><th>퇴사일</th><th>근무</th></tr>',
                       self.client.get("/people?f=all").get_data(as_text=True))
-        self.assertIn('colspan="8"', self.client.get("/people?f=all").get_data(as_text=True))
+        self.assertIn('colspan="7"', self.client.get("/people?f=all").get_data(as_text=True))
 
-    def test_email_and_ldap_in_one_column(self):
+    def test_email_ldap_phone_seat_cells(self):
         body = self.client.get("/people?f=all").get_data(as_text=True)
-        tds = re.findall(r'<td class="mono" data-v="([^"]*)">(.*?)</td>', body, re.S)
-        self.assertTrue(tds)
-        for v, td in tds:
-            mail = re.search(r'mailto:([^"]+)"', td)
-            ldap = re.search(r'title="LDAP">([^<]+)<', td)
-            if mail and ldap:                                                  # 다를 때만 LDAP 를 따로 보여 줌
-                self.assertNotEqual(mail.group(1).split("@")[0], ldap.group(1))
-            if mail and not ldap and 'title="LDAP ' in td:                     # 같으면 메일에 마우스를 올려 LDAP 확인
-                self.assertIn('title="LDAP ' + mail.group(1).split("@")[0], td)
-        self.assertIn('title="LDAP ', body)
+        row = body.split('view?id=U006"')[1].split("</tr>")[0]                 # 정우진: 메일 앞부분과 LDAP 가 같아도 LDAP 를 보여 줌
+        self.assertIn('<a href="mailto:chris.jung@example.com">chris.jung@example.com</a>', row)
+        self.assertIn('<span class="pp-tag-k">LDAP</span>chris.jung</span>', row)
+        self.assertIn('<span class="mono">010-0000-0006</span> <span class="pp-tag" title="자리"><span class="pp-tag-k">자리</span>본관 7층 A-20</span>', row)
+        self.assertLess(row.index("(크리스)"), row.index(">DM</a>"))           # DM 은 이름 뒤에 바로 이어서
+        row = body.split('view?id=U005"')[1].split("</tr>")[0]                 # Alex: 자리 없음 → 미등록
+        self.assertIn('<span class="pp-tag pp-tag-none" title="자리"><span class="pp-tag-k">자리</span>미등록</span>', row)
+        self.assertIn('<span class="pp-tag-k">LDAP</span>ex_alex.m</span>', row)   # HR LDAP (메일 앞부분과 달라도 그대로)
 
     def test_reading_guess_filter_page(self):
         body = self.client.get("/people").get_data(as_text=True)

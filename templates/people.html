@@ -65,12 +65,12 @@
 </div>
 <div class="scroll">
 <table class="grid sortable" id="pp">
-  <thead><tr><th>이름</th><th>메일 / LDAP</th><th>전화</th><th>자리</th><th>부서/직책</th><th>입사일</th>{% if show_leave %}<th>퇴사일</th>{% endif %}<th>근무</th></tr></thead>
+  <thead><tr><th>이름</th><th>메일 / LDAP</th><th>전화 / 자리</th><th>부서/직책</th><th>입사일</th>{% if show_leave %}<th>퇴사일</th>{% endif %}<th>근무</th></tr></thead>
   <tbody>
   {% for r in rows %}
   {% set grp = r.dept or '-' %}
   {% if loop.changed(grp) %}
-  <tr class="grp-head" data-group="{{ grp }}" data-lead="1"><td colspan="{{ 8 if show_leave else 7 }}">
+  <tr class="grp-head" data-group="{{ grp }}" data-lead="1"><td colspan="{{ 7 if show_leave else 6 }}">
     <button type="button" class="fold-btn" data-fold="{{ grp }}" title="접기/펼치기">▾</button>
     <b>{{ r.dept or '부서 없음' }}</b> <span class="muted small">{{ rows|selectattr('dept', 'equalto', r.dept)|list|length }}명</span></td></tr>
   {% endif %}
@@ -84,12 +84,12 @@
       {%- if d.hr_enabled and not r.src_hr %} <span class="badge off" title="Slack 에만 있음 (메일이 같은 HR 재직자 없음)">Slack만</span>{% endif %}
       {%- set st = status_cell(r)|trim %}{% if st %} {{ st }}{% endif %}
       {%- if r.dm_app and not r.deleted %} <span class="pp-dm"><a href="{{ r.dm_app }}" title="Slack 앱에서 DM 열기">DM</a> · <a href="{{ r.dm_web }}" target="_blank" rel="noopener" class="small" title="브라우저에서 열기">웹</a></span>{% endif %}</td>
-    {% set local = (r.email or '').split('@')[0] %}
-    <td class="mono" data-v="{{ r.email or r.ldap }}">
-      {%- if r.email %}<a href="mailto:{{ r.email }}"{% if r.ldap and r.ldap == local %} title="LDAP {{ r.ldap }}{{ ' (메일 주소 앞부분)' if r.ldap_guess }}"{% endif %}>{{ r.email }}</a>{% endif %}
-      {%- if r.ldap and r.ldap != local %}{{ ' ' if r.email }}<span class="muted small" title="LDAP">{{ r.ldap }}</span>{% endif %}</td>
-    <td class="mono">{{ r.phone }}</td>
-    <td>{{ r.seat }}</td>
+    <td class="mono nowrap" data-v="{{ r.email or r.ldap }}">
+      {%- if r.email %}<a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}
+      {%- if r.ldap %}{{ ' ' if r.email }}<span class="pp-tag" title="LDAP{{ ' — 메일 주소 앞부분으로 추정' if r.ldap_guess }}"><span class="pp-tag-k">LDAP</span>{{ r.ldap }}{% if r.ldap_guess %}<span class="muted">*</span>{% endif %}</span>{% endif %}</td>
+    <td class="nowrap" data-v="{{ r.phone }}">
+      {%- if r.phone %}<span class="mono">{{ r.phone }}</span> {% endif -%}
+      <span class="pp-tag{{ ' pp-tag-none' if not r.seat }}" title="자리"><span class="pp-tag-k">자리</span>{{ r.seat or '미등록' }}</span></td>
     <td class="small">{{ r.dept_role }}</td>
     <td class="mono small nowrap" data-v="{{ r.hire_date }}"{% if r.hire_date %} title="{{ r.hire_src }}"{% endif %}>
       {%- if r.hire_date %}{{ r.hire_date }}{% if '추정' in r.hire_src %}<span class="muted">*</span>{% endif %}{% if not r.deleted %} ~{% endif %}
@@ -98,7 +98,7 @@
     <td class="small nowrap" data-v="{{ r.months if r.months is not none else -1 }}">{{ r.months_text or '-' }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="{{ 8 if show_leave else 7 }}" class="muted">{{ '찾는 사람이 없습니다' if (d.state.synced_at or d.state.hr_synced_at) else '아직 받은 목록이 없습니다' }}</td></tr>
+  <tr><td colspan="{{ 7 if show_leave else 6 }}" class="muted">{{ '찾는 사람이 없습니다' if (d.state.synced_at or d.state.hr_synced_at) else '아직 받은 목록이 없습니다' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

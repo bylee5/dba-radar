@@ -487,5 +487,8 @@ span.pp-thumb.pp-initial { font-size: 11px; }
 span.pp-photo.pp-initial { font-size: 56px; }
 tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); padding-top: 8px; }
 .pp-who .pp-en { color: var(--muted); }
-.pp-who .pp-dm { float: right; margin-left: 12px; font-size: 12px; line-height: 22px; }
+.pp-who .pp-dm { margin-left: 6px; font-size: 12px; }
 .pp-who .pp-st { display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.pp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 0 6px 0 0; border: 1px solid var(--line); border-radius: 4px; vertical-align: middle; white-space: nowrap; }
+.pp-tag-k { padding: 0 5px; border-right: 1px solid var(--line); color: var(--muted); font-size: 11px; font-family: inherit; }
+.pp-tag-none { color: var(--muted); border-style: dashed; }
