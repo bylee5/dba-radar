@@ -19,11 +19,13 @@
 {% call explain() %}<p>서버마다 지금의 <b>CPU · 메모리 · /data</b> 사용률과 <b>DB 연결 수</b>입니다. 서버 순서는 이름순으로 고정이고, 칸 색만 바뀝니다:
   기본 <span class="st-chip lv-ok">흰색</span>, {{ st.warn|int }}% 이상 <span class="st-chip lv-warn">노랑</span>, {{ st.bad|int }}% 이상 <span class="st-chip lv-bad">빨강</span>,
   값을 가져올 수 없으면 <span class="st-chip lv-na">회색</span> (칸에 마우스를 올리면 이유). 연결 수는 서버마다 최대치가 달라 색을 칠하지 않습니다.
+  CPU 값이 없는 서버는 맨 아래에 모읍니다. <b>한 화면에 맞추기</b>를 켜면 서버 수와 창 크기에 맞춰 타일을 줄여 스크롤 없이 모두 보입니다.
   화면에 머무는 동안 <b>1분마다</b> 새 값을 받아 (<b>자동 갱신 끄기</b> 버튼으로 멈출 수 있고, 선택은 이 브라우저에 기억), 값이 바뀐 칸은 <span class="st-chip st-flash-sample">초록으로 깜박</span>입니다.
   타일을 누르면 DB 상세(시간대별 그래프)로 갑니다. 기준은 <code>config.yaml</code> 의 <code>server_status: {warn: 60, bad: 80, data_path: /data}</code> 로 바꿀 수 있습니다.</p>{% endcall %}
 <div id="st-errors">{% for e in status_errors %}<div class="alert small">조회 실패 — {{ e }}</div>{% endfor %}</div>
 
 <div class="toolbar"><input type="search" id="st-q" placeholder="서버 이름 · 계정 · 리전 · 엔진 검색..."> <span class="muted small" id="st-n"></span>
+  <button type="button" class="btn ghost small" id="st-fit" title="서버 수와 창 크기에 맞춰 타일 크기를 줄여 한 화면에 모두 보이기 (이 브라우저에 기억)">⤢ 한 화면에 맞추기</button>
   <button type="button" class="btn ghost small" id="st-auto" aria-pressed="true" title="화면에 머무는 동안 1분마다 새 값을 받을지 (이 브라우저에 기억)">⏸ 자동 갱신 끄기</button>
   <span class="muted small" id="st-live" title="화면을 보고 있을 때만 갱신 (다른 탭에 있으면 쉬었다가 돌아오면 바로 갱신)"></span></div>
 <div class="st-grid" id="st">{% include "_status_tiles.html" %}</div>
@@ -39,7 +41,36 @@
     let shown = 0;
     all.forEach(t => { const ok = words.every(w => t.dataset.q.includes(w)); t.hidden = !ok; shown += ok; });
     n.textContent = words.length ? `${shown} / ${all.length}대` : `${all.length}대`;
+    fit();
   };
+
+  // 한 화면에 맞추기: 보이는 타일 수와 창 크기로 글자 크기(타일 크기)와 한 줄 개수를 정한다 (최소 7px, 그보다 많으면 스크롤)
+  const fitBtn = document.getElementById("st-fit"), FKEY = "dbaradar.status.fit";
+  let fitOn = localStorage.getItem(FKEY) !== "off";
+  const GAP = 4, MIN_FS = 7, MAX_FS = 13, TILE_EM = 12;   // 타일 폭 = 글자 크기 × 12 (네 칸에 '100%' 가 들어가는 폭)
+  function fit() {
+    if (!fitOn) { grid.classList.remove("fit"); grid.style.removeProperty("--fs"); grid.style.removeProperty("--cols"); return; }
+    grid.classList.add("fit");
+    const shown = tiles().filter(t => !t.hidden);
+    if (!shown.length) return;
+    const W = grid.clientWidth, H = window.innerHeight - (grid.getBoundingClientRect().top + window.scrollY) - 8;
+    let fs = MAX_FS;
+    for (; fs >= MIN_FS; fs -= 0.5) {
+      const cols = Math.max(1, Math.floor((W + GAP) / (fs * TILE_EM + GAP)));
+      grid.style.setProperty("--fs", fs + "px");
+      grid.style.setProperty("--cols", cols);
+      const h = shown[0].offsetHeight;
+      if (Math.ceil(shown.length / cols) * (h + GAP) <= H) break;
+    }
+  }
+  const showFit = () => {
+    fitBtn.textContent = fitOn ? "⤡ 원래 크기로" : "⤢ 한 화면에 맞추기";
+    fitBtn.setAttribute("aria-pressed", String(fitOn));
+    fitBtn.classList.toggle("on", fitOn);
+  };
+  fitBtn.addEventListener("click", () => { fitOn = !fitOn; localStorage.setItem(FKEY, fitOn ? "on" : "off"); showFit(); fit(); });
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(fit, 150); });
+  showFit();
   q.addEventListener("input", search);
   search();
 

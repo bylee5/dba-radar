@@ -2,6 +2,10 @@
 {% macro size(v) -%}
   {%- if v is none %}-{% elif v >= 1024 ** 4 %}{{ '%.1f'|format(v / 1024 ** 4) }} TiB{% else %}{{ '%.0f'|format(v / 1024 ** 3) }} GiB{% endif -%}
 {%- endmacro %}
+{# 칸 안에는 짧게 (249G · 1.2T), 전체 값은 칸의 title 에 #}
+{% macro short(v) -%}
+  {%- if v is none %}-{% elif v >= 1024 ** 4 %}{{ '%.1f'|format(v / 1024 ** 4) }}T{% else %}{{ '%.0f'|format(v / 1024 ** 3) }}G{% endif -%}
+{%- endmacro %}
 {% macro pct(v) -%}{% if v is none %}-{% else %}{{ '%.0f'|format(v) }}%{% endif %}{%- endmacro %}
   {% for t in tiles %}
 {% set d = t.data or {'pct': none, 'used': none, 'total': none, 'path': none} %}
@@ -14,7 +18,7 @@
     <div class="st-cell lv-{{ t.lv.mem }}" data-f="mem" title="메모리 사용률{% if t.why.mem %} — {{ t.why.mem }}{% elif t.why.mem_note %} ({{ t.why.mem_note }}){% endif %}"><span class="k">mem</span><span class="v">{{ pct(t.mem) }}</span></div>
     <div class="st-cell lv-{{ t.lv.data if d.pct is not none else ('ok' if d.used else 'na') }}" data-f="data"
          title="{{ d.path or st.data_path }}{% if d.used is not none %} 사용 {{ size(d.used) }}{% if d.total %} / {{ size(d.total) }}{% endif %}{% endif %}{% if t.why.data %} — {{ t.why.data }}{% elif t.why.data_pct %} — {{ t.why.data_pct }}{% endif %}">
-      <span class="k">data</span><span class="v">{% if d.pct is not none %}{{ pct(d.pct) }}{% elif d.used %}{{ size(d.used) }}{% else %}-{% endif %}</span></div>
+      <span class="k">data</span><span class="v">{% if d.pct is not none %}{{ pct(d.pct) }}{% elif d.used %}{{ short(d.used) }}{% else %}-{% endif %}</span></div>
     <div class="st-cell lv-{{ 'ok' if (t.conn is not none or t.conn_pct is not none) else 'na' }}" data-f="conn" title="DB 연결 수{% if t.conn is none and t.conn_pct is not none %} (최대 연결 대비 %){% endif %}{% if t.why.conn %} — {{ t.why.conn }}{% endif %}">
       <span class="k">conn</span><span class="v">{% if t.conn is not none %}{{ '{:,}'.format(t.conn) }}{% elif t.conn_pct is not none %}{{ pct(t.conn_pct) }}{% else %}-{% endif %}</span></div>
   </div>

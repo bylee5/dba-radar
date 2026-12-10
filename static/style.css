@@ -504,15 +504,22 @@ tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); pa
 .st-cell { display: flex; flex-direction: column; align-items: center; padding: 2px 0 3px; }
 .st-cell + .st-cell { border-left: 1px solid rgba(0, 0, 0, .12); }
 .st-cell .k { font-size: var(--fs-xs); opacity: .85; }
-.st-cell .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.st-cell .v { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .lv-ok { background: #fff; color: #1d2330; }
 .lv-warn { background: #facc15; color: #1d2330; }
 .lv-bad { background: #dc2626; color: #fff; }
 .lv-na { background: var(--head); color: var(--muted); }
 .st-chip.lv-ok { border: 1px solid var(--line); }
-/* 값이 바뀐 칸: 초록으로 세 번 깜박인 뒤 원래 색 */
-@keyframes st-flash { 0%, 50% { background: #16a34a; color: #fff; } 51%, 100% { } }
-.st-cell.st-flash { animation: st-flash .5s steps(1, end) 3; }
+/* 값이 바뀐 칸: 천천히 초록이 됐다 돌아오기를 두 번 (한 번 1.6초) 한 뒤 원래 색 */
+@keyframes st-flash { 0%, 100% { } 45%, 55% { background: #16a34a; color: #fff; } }
+.st-cell.st-flash { animation: st-flash 1.6s ease-in-out 2; }
 .st-flash-sample { background: #16a34a; color: #fff; }
+/* 한 화면에 맞추기: 타일 안 크기를 글자 크기(--fs) 기준 em 으로, 한 줄 개수(--cols)는 화면이 계산 */
+.st-grid.fit { grid-template-columns: repeat(var(--cols, 10), minmax(0, 1fr)); gap: 4px; font-size: var(--fs, 12px); }
+.st-grid.fit .st-tile { border-radius: 4px; }
+.st-grid.fit .st-name { padding: .1em .4em; font-size: 1em; line-height: 1.3; }
+.st-grid.fit .st-cell { padding: .05em 0 .15em; }
+.st-grid.fit .st-cell .k { font-size: .75em; line-height: 1.2; }
+.st-grid.fit .st-cell .v { font-size: 1em; line-height: 1.25; }
 .st-chip { display: inline-block; padding: 0 6px; border-radius: 3px; font-size: var(--fs-xs); }
 .st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }

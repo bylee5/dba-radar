@@ -101,8 +101,9 @@ def summary(tiles: list[dict]) -> dict:
 
 
 def sort_key(t: dict) -> tuple:
-    """서버 순서는 고정 (이름순 → 계정 · 리전) — 값이 바뀌어도 타일 자리는 그대로, 칸 색만 바뀐다."""
-    return (t["name"].lower(), t["account"], t["region"], t["key"])
+    """서버 순서는 고정 (이름순 → 계정 · 리전) — 값이 바뀌어도 타일 자리는 그대로, 칸 색만 바뀐다.
+    CPU 값이 없는 서버(지표 없음 · 꺼짐 · 조회 실패)는 맨 아래에 모은다."""
+    return (t["cpu"] is None, t["name"].lower(), t["account"], t["region"], t["key"])
 
 
 # --------------------------------------------------------------------------- AWS (CloudWatch)

@@ -89,7 +89,7 @@ class BasicsTest(unittest.TestCase):
         x = ss.finish({**ss.new_tile(db("RDS", "x", label="0-first")), "cpu": 1.0}, ST)
         z = ss.finish({**ss.new_tile(db("RDS", "z", label="z-last")), "cpu": 99.0}, ST)
         order = [t["id"] for t in sorted([z, e, d, x, c, b, a], key=ss.sort_key)]
-        self.assertEqual(order, ["x", "a", "b", "c", "d", "e", "z"])                 # 이름순 고정 (색과 무관)
+        self.assertEqual(order, ["x", "a", "b", "c", "e", "z", "d"])                 # 이름순 고정 (색과 무관), CPU 없으면(d) 맨 아래
         self.assertEqual(ss.summary([a, b, c, d, e]), {"bad": 1, "warn": 1, "ok": 1, "na": 1, "stopped": 1, "total": 5})
 
 
@@ -293,8 +293,15 @@ class StatusPageTest(unittest.TestCase):
         self.assertGreaterEqual(tiles, 15)
         for kind in ("RDS", "Aurora", "EC2", "VM", "AliRDS", "PolarDB", "ECS"):
             self.assertIn(f'href="?kind={kind}"', body)
-        names = re.findall(r'<div class="st-name">([^<]+)</div>', body)
-        self.assertEqual(names, sorted(names, key=str.lower))                              # 이름순 고정
+        grid = body.split('id="st">')[1].split('<p class="muted" id="st-empty"')[0]
+        tl = re.findall(r'<div class="st-name">([^<]+)</div>.*?data-f="cpu"[^>]*><span class="k">cpu</span><span class="v">([^<]*)</span>', grid, re.S)
+        has = [nm for nm, v in tl if v != "-"]
+        none = [nm for nm, v in tl if v == "-"]
+        self.assertTrue(has and none)
+        self.assertEqual([nm for nm, _ in tl], sorted(has, key=str.lower) + sorted(none, key=str.lower))  # 이름순, CPU 없으면 맨 아래
+        self.assertIn('id="st-fit"', body)                                                 # 한 화면에 맞추기
+        self.assertRegex(grid, r'<span class="v">\d+G</span>')                            # 칸 안 용량은 짧게 (216G)
+        self.assertRegex(grid, r'사용 \d+ GiB')                                             # 마우스를 올리면 전체 값
         self.assertIn('data-f="cpu"', body)
         self.assertIn("1분마다", body)
         self.assertIn("/api/server-status", body)
