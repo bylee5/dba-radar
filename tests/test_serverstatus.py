@@ -298,6 +298,9 @@ class StatusPageTest(unittest.TestCase):
         self.assertIn('data-f="cpu"', body)
         self.assertIn("1분마다", body)
         self.assertIn("/api/server-status", body)
+        self.assertIn('id="st-auto"', body)                                                # 자동 갱신 켜기/끄기 버튼
+        self.assertIn("자동 갱신 끄기", body)
+        self.assertIn('localStorage.getItem(KEY) !== "off"', body)                         # 선택 기억, 기본 켜짐
         self.assertIn("<span class=\"k\">cpu</span>", body)
         self.assertIn("<span class=\"k\">conn</span>", body)
         self.assertIn("st-stopped", body)                                                  # 꺼진 VM

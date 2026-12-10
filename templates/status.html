@@ -19,11 +19,12 @@
 {% call explain() %}<p>서버마다 지금의 <b>CPU · 메모리 · /data</b> 사용률과 <b>DB 연결 수</b>입니다. 서버 순서는 이름순으로 고정이고, 칸 색만 바뀝니다:
   기본 <span class="st-chip lv-ok">흰색</span>, {{ st.warn|int }}% 이상 <span class="st-chip lv-warn">노랑</span>, {{ st.bad|int }}% 이상 <span class="st-chip lv-bad">빨강</span>,
   값을 가져올 수 없으면 <span class="st-chip lv-na">회색</span> (칸에 마우스를 올리면 이유). 연결 수는 서버마다 최대치가 달라 색을 칠하지 않습니다.
-  화면에 머무는 동안 <b>1분마다</b> 새 값을 받아, 값이 바뀐 칸은 <span class="st-chip st-flash-sample">초록으로 깜박</span>입니다.
+  화면에 머무는 동안 <b>1분마다</b> 새 값을 받아 (<b>자동 갱신 끄기</b> 버튼으로 멈출 수 있고, 선택은 이 브라우저에 기억), 값이 바뀐 칸은 <span class="st-chip st-flash-sample">초록으로 깜박</span>입니다.
   타일을 누르면 DB 상세(시간대별 그래프)로 갑니다. 기준은 <code>config.yaml</code> 의 <code>server_status: {warn: 60, bad: 80, data_path: /data}</code> 로 바꿀 수 있습니다.</p>{% endcall %}
 <div id="st-errors">{% for e in status_errors %}<div class="alert small">조회 실패 — {{ e }}</div>{% endfor %}</div>
 
 <div class="toolbar"><input type="search" id="st-q" placeholder="서버 이름 · 계정 · 리전 · 엔진 검색..."> <span class="muted small" id="st-n"></span>
+  <button type="button" class="btn ghost small" id="st-auto" aria-pressed="true" title="화면에 머무는 동안 1분마다 새 값을 받을지 (이 브라우저에 기억)">⏸ 자동 갱신 끄기</button>
   <span class="muted small" id="st-live" title="화면을 보고 있을 때만 갱신 (다른 탭에 있으면 쉬었다가 돌아오면 바로 갱신)"></span></div>
 <div class="st-grid" id="st">{% include "_status_tiles.html" %}</div>
 <p class="muted" id="st-empty"{% if tiles %} hidden{% endif %}>보여 줄 서버가 없습니다.</p>
@@ -76,17 +77,32 @@
     busy = true;
     try {
       const r = await fetch("{{ url_for('api_server_status') }}" + location.search, {headers: {Accept: "application/json"}});
-      if (r.ok) { apply(await r.json()); live.textContent = ""; }
+      if (r.ok) { apply(await r.json()); live.textContent = auto ? "1분마다 자동 갱신 중" : "자동 갱신 꺼짐"; }
       else live.textContent = `갱신 실패 (HTTP ${r.status}) — 1분 뒤 다시 시도`;
     } catch (e) { live.textContent = "갱신 실패 — 1분 뒤 다시 시도"; }
     busy = false;
   };
-  const start = () => { clearInterval(timer); timer = setInterval(tick, PERIOD); };
+  // 자동 갱신 켜기/끄기 (이 브라우저에 기억, 기본 켜짐)
+  const btn = document.getElementById("st-auto"), KEY = "dbaradar.status.auto";
+  let auto = localStorage.getItem(KEY) !== "off";
+  const start = () => { clearInterval(timer); timer = auto ? setInterval(tick, PERIOD) : null; };
+  const show = () => {
+    btn.textContent = auto ? "⏸ 자동 갱신 끄기" : "▶ 자동 갱신 켜기";
+    btn.setAttribute("aria-pressed", String(auto));
+    btn.classList.toggle("on", auto);
+    if (!live.textContent.startsWith("갱신 실패") || !auto) live.textContent = auto ? "1분마다 자동 갱신 중" : "자동 갱신 꺼짐";
+  };
+  btn.addEventListener("click", () => {
+    auto = !auto;
+    localStorage.setItem(KEY, auto ? "on" : "off");
+    show(); start();
+    if (auto) tick();   // 켜면 바로 한 번
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
+    if (document.hidden || !auto) return;
     tick(); start();   // 다른 탭에서 돌아오면 바로 한 번
   });
-  start();
+  show(); start();
 })();
 </script>
 {% endblock %}
