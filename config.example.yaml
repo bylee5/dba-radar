@@ -219,8 +219,10 @@ checks:                         # 권장사항 > 자체 점검 기준
 #   exclude: [/static/, /api/]  # 조회 요청을 기록하지 않을 주소 (앞부분 일치) — 변경 요청(POST 등)은 항상 기록
 
 # server_status:                # 서버 상태 화면 (CPU · 메모리 · /data · 연결 수 타일)
-#   warn: 60                     # 이 % 이상 노랑
+#   warn: 60                     # 이 % 이상 주황
 #   bad: 80                      # 이 % 이상 빨강
+#   change_pp: 5                 # 화면에서 '바뀐 칸' 표시: 사용률이 이 %p 이상 변함 (색 단계가 바뀌어도 표시)
+#   change_rel: 20               #   연결 수 · 용량은 이전 값 대비 이 % 이상 변함
 #   data_path: /data             # 데이터 디스크 경로 (EC2 CloudWatch Agent · 알리바바 ECS · 사내 VM)
 #   ali_metrics:                 # 알리바바 CloudMonitor 지표 이름 바꾸기 (기본값은 README 참고)
 #     PolarDB: {conn: cluster_total_connections}

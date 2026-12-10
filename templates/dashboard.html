@@ -96,7 +96,7 @@
     <div class="card-label">서버 상태</div>
     {% if srv %}
     <div class="card-num"><span class="{{ 'bad-text' if srv.bad }}">{{ srv.bad }}</span> <span class="muted small">·</span> <span class="{{ 'warn-text' if srv.warn }}">{{ srv.warn }}</span></div>
-    <div class="muted small">빨강 {{ srv.bad }} · 노랑 {{ srv.warn }} / 서버 {{ srv.total }}대</div>
+    <div class="muted small">빨강 {{ srv.bad }} · 주황 {{ srv.warn }} / 서버 {{ srv.total }}대</div>
     {% else %}
     <div class="card-num muted">…</div>
     <div class="muted small">집계 중 — 잠시 후 새로 고침</div>

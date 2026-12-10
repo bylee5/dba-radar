@@ -41,6 +41,8 @@ def settings(cfg: dict) -> dict:
     for k, v in (s.get("ali_metrics") or {}).items():
         ali.setdefault(k, {}).update(v or {})
     return {"warn": float(s.get("warn", 60)), "bad": float(s.get("bad", 80)),
+            # 화면에서 '바뀐 칸'으로 표시할 기준: 사용률은 %p 차이, 연결 수 · 용량은 이전 값 대비 % 변화
+            "change_pp": float(s.get("change_pp", 5)), "change_rel": float(s.get("change_rel", 20)),
             "data_path": str(s.get("data_path") or "/data"), "ali": ali}
 
 

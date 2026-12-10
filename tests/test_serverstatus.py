@@ -71,6 +71,8 @@ class BasicsTest(unittest.TestCase):
                                             "ali_metrics": {"PolarDB": {"conn": "my_conn"}}}})
         self.assertEqual((st["warn"], st["bad"], st["data_path"]), (70, 85, "/u01"))
         self.assertEqual(st["ali"]["PolarDB"]["conn"], "my_conn")
+        self.assertEqual((ST["change_pp"], ST["change_rel"]), (5, 20))                    # '바뀐 칸' 표시 기준 기본값
+        self.assertEqual(ss.settings({"server_status": {"change_pp": 10, "change_rel": 30}})["change_pp"], 10)
         self.assertEqual(st["ali"]["PolarDB"]["cpu"], "cluster_cpu_utilization")     # 나머지는 기본값 유지
         self.assertEqual(ss.ALI_METRICS["PolarDB"]["conn"], "cluster_total_connections")  # 기본값은 바뀌지 않음
         self.assertEqual([ss.level(v, ST) for v in (None, 10, 59.9, 60, 79.9, 80, 100)],
@@ -303,6 +305,15 @@ class StatusPageTest(unittest.TestCase):
         self.assertRegex(grid, r'<span class="v">\d+G</span>')                            # 칸 안 용량은 짧게 (216G)
         self.assertRegex(grid, r'사용 \d+ GiB')                                             # 마우스를 올리면 전체 값
         self.assertIn('data-f="cpu"', body)
+        # 비교용 숫자 · 방식 (사용률은 %p, 연결 수 · 용량은 이전 값 대비 %)
+        self.assertRegex(grid, r'data-f="cpu" data-u="p" data-n="[\d.]+"')
+        self.assertRegex(grid, r'data-f="conn" data-u="r" data-n="\d+"')
+        self.assertRegex(grid, r'data-f="data"\s+data-u="r" data-n="[\d.]+"')            # 용량만 있는 칸
+        self.assertIn("CHG_PP = 5.0, CHG_REL = 20.0", body)                                # 화면 JS 에 기준 전달
+        self.assertIn("st-chg", body)                                                      # 다음 갱신까지 남는 표시
+        self.assertIn("5%p 이상", body)
+        self.assertIn(">주황</span>", body)                                                 # 경고는 주황 (노랑은 '바뀐 칸' 표시)
+        self.assertNotIn("초록으로 깜박", body)
         self.assertIn("1분마다", body)
         self.assertIn("/api/server-status", body)
         self.assertIn('id="st-auto"', body)                                                # 자동 갱신 켜기/끄기 버튼
@@ -325,6 +336,7 @@ class StatusPageTest(unittest.TestCase):
         self.assertEqual(j["count"], 6)
         self.assertEqual(j["html"].count('class="st-tile '), 6)
         self.assertEqual(j["html"].count('data-f="'), 24)                                   # 타일마다 네 칸
+        self.assertEqual(j["html"].count('data-u="'), 24)                                   # 갱신 때도 비교용 값
         self.assertNotIn("<html", j["html"])                                                # 타일만 (페이지 전체 X)
         self.assertEqual(j["total"], 6)
         self.assertTrue(j["at"][:4].isdigit())
@@ -339,3 +351,4 @@ class StatusPageTest(unittest.TestCase):
         body = self.client.get("/").get_data(as_text=True)
         self.assertIn('<div class="card-label">서버 상태</div>', body)
         self.assertIn("lv=issue", body)
+        self.assertRegex(body, r"빨강 \d+ · 주황 \d+")

@@ -13,15 +13,16 @@
 {% endblock %}
 {% block content %}
 <h1>서버 상태 <span class="muted small">서버 <span id="st-total">{{ sm.total }}</span>대 · <span class="st-dot lv-bad"></span>빨강 <span id="st-bad">{{ sm.bad }}</span>
-  · <span class="st-dot lv-warn"></span>노랑 <span id="st-warn">{{ sm.warn }}</span> · 조회 <span id="st-at">{{ status_at|dt }}</span></span>
+  · <span class="st-dot lv-warn"></span>주황 <span id="st-warn">{{ sm.warn }}</span> · 조회 <span id="st-at">{{ status_at|dt }}</span></span>
   {{ live_at('AWS CloudWatch · 알리바바 CloudMonitor · vCenter 에서 바로 조회 — 화면에 머무는 동안 1분마다 바뀐 칸만 갱신') }}
   <a class="btn ghost small" href="?{{ qs(fresh='1') }}" title="캐시를 무시하고 지금 다시 조회">⟳ 지금 다시 조회</a></h1>
 {% call explain() %}<p>서버마다 지금의 <b>CPU · 메모리 · /data</b> 사용률과 <b>DB 연결 수</b>입니다. 서버 순서는 이름순으로 고정이고, 칸 색만 바뀝니다:
-  기본 <span class="st-chip lv-ok">흰색</span>, {{ st.warn|int }}% 이상 <span class="st-chip lv-warn">노랑</span>, {{ st.bad|int }}% 이상 <span class="st-chip lv-bad">빨강</span>,
-  값을 가져올 수 없으면 <span class="st-chip lv-na">회색</span> (칸에 마우스를 올리면 이유). 연결 수는 서버마다 최대치가 달라 색을 칠하지 않습니다.
+  정상은 <span class="st-chip lv-ok">연회색</span>, {{ st.warn|int }}% 이상 <span class="st-chip lv-warn">주황</span>, {{ st.bad|int }}% 이상 <span class="st-chip lv-bad">빨강</span>,
+  값을 가져올 수 없으면 <span class="st-chip lv-na">점선 칸</span> (칸에 마우스를 올리면 이유). 연결 수는 서버마다 최대치가 달라 색을 칠하지 않습니다.
   CPU 값이 없는 서버는 맨 아래에 모읍니다. <b>한 화면에 맞추기</b>를 켜면 서버 수와 창 크기에 맞춰 타일을 줄여 스크롤 없이 모두 보입니다.
-  화면에 머무는 동안 <b>1분마다</b> 새 값을 받아 (<b>자동 갱신 끄기</b> 버튼으로 멈출 수 있고, 선택은 이 브라우저에 기억), 값이 바뀐 칸은 <span class="st-chip st-flash-sample">초록으로 깜박</span>입니다.
-  타일을 누르면 DB 상세(시간대별 그래프)로 갑니다. 기준은 <code>config.yaml</code> 의 <code>server_status: {warn: 60, bad: 80, data_path: /data}</code> 로 바꿀 수 있습니다.</p>{% endcall %}
+  화면에 머무는 동안 <b>1분마다</b> 새 값을 받아 (<b>자동 갱신 끄기</b> 버튼으로 멈출 수 있고, 선택은 이 브라우저에 기억), <b>의미 있게 바뀐 칸</b>(색 단계가 바뀌었거나 사용률이 {{ st.change_pp|int }}%p 이상, 연결 수 · 용량이 {{ st.change_rel|int }}% 이상 변함)만
+  <span class="st-chip st-chg-sample">노란 테두리 ▲/▼</span>로 다음 갱신까지 표시하고, 바뀐 순간 노랑으로 한 번 깜박입니다.
+  타일을 누르면 DB 상세(시간대별 그래프)로 갑니다. 기준은 <code>config.yaml</code> 의 <code>server_status: {warn: 60, bad: 80, change_pp: 5, change_rel: 20, data_path: /data}</code> 로 바꿀 수 있습니다.</p>{% endcall %}
 <div id="st-errors">{% for e in status_errors %}<div class="alert small">조회 실패 — {{ e }}</div>{% endfor %}</div>
 
 <div class="toolbar"><input type="search" id="st-q" placeholder="서버 이름 · 계정 · 리전 · 엔진 검색..."> <span class="muted small" id="st-n"></span>
@@ -74,13 +75,28 @@
   q.addEventListener("input", search);
   search();
 
-  // 바뀐 칸만 고치고 초록으로 깜박임 (서버 목록이 달라졌으면 타일 전체를 바꿈)
-  const flash = el => { el.classList.remove("st-flash"); void el.offsetWidth; el.classList.add("st-flash"); };
+  // 바뀐 칸만 고친다. 표시는 '의미 있는 변화'만: 색 단계가 바뀌었거나 사용률이 CHG_PP %p 이상 (연결 수 · 용량은 CHG_REL % 이상) 달라진 칸.
+  // 표시는 다음 갱신까지 남는 노란 테두리 + ▲/▼, 바뀐 순간 노랑으로 한 번 깜박. (서버 목록이 달라졌으면 타일 전체를 바꿈)
+  const CHG_PP = {{ st.change_pp }}, CHG_REL = {{ st.change_rel }};
+  const lvOf = el => (el.className.match(/\blv-(\w+)/) || [])[1];
+  const num = el => el.dataset.n === "" || el.dataset.n == null ? null : parseFloat(el.dataset.n);
+  const change = (oc, nc) => {
+    const a = num(oc), b = num(nc), lvChanged = lvOf(oc) !== lvOf(nc);
+    if (a === null || b === null || oc.dataset.u !== nc.dataset.u) return lvChanged ? {dir: ""} : null;
+    const big = nc.dataset.u === "p" ? Math.abs(b - a) >= CHG_PP : Math.abs(b - a) >= Math.max(Math.abs(a), 1) * CHG_REL / 100;
+    return (lvChanged || big) && a !== b ? {dir: b > a ? "up" : "down"} : lvChanged ? {dir: ""} : null;
+  };
+  const mark = (el, c) => {
+    el.classList.add("st-chg");
+    if (c.dir) el.dataset.dir = c.dir; else delete el.dataset.dir;
+    el.classList.remove("st-flash"); void el.offsetWidth; el.classList.add("st-flash");
+  };
   const apply = data => {
     const box = document.createElement("div");
     box.innerHTML = data.html;
     const fresh = Array.from(box.querySelectorAll(".st-tile"));
     const sameSet = fresh.map(t => t.dataset.key).join("|") === tiles().map(t => t.dataset.key).join("|");
+    let marked = 0;
     if (!sameSet) {
       grid.innerHTML = data.html;
     } else {
@@ -90,10 +106,11 @@
         ot.className = nt.className; ot.title = nt.title;
         nt.querySelectorAll(".st-cell").forEach(nc => {
           const oc = ot.querySelector(`.st-cell[data-f="${nc.dataset.f}"]`);
-          const changed = oc.querySelector(".v").textContent !== nc.querySelector(".v").textContent;
-          oc.className = nc.className; oc.title = nc.title;
+          const c = change(oc, nc);
+          oc.className = nc.className; oc.title = nc.title;   // 지난 표시(st-chg · st-flash)는 여기서 지워짐
+          oc.dataset.n = nc.dataset.n; oc.dataset.u = nc.dataset.u; delete oc.dataset.dir;
           oc.querySelector(".v").textContent = nc.querySelector(".v").textContent;
-          if (changed) flash(oc);
+          if (c) { mark(oc, c); marked++; }
         });
       });
     }
@@ -101,6 +118,7 @@
     document.getElementById("st-errors").innerHTML = data.errors;
     document.getElementById("st-empty").hidden = !!data.count;
     search();
+    return marked;
   };
   let timer = null, busy = false;
   const tick = async () => {
@@ -108,7 +126,10 @@
     busy = true;
     try {
       const r = await fetch("{{ url_for('api_server_status') }}" + location.search, {headers: {Accept: "application/json"}});
-      if (r.ok) { apply(await r.json()); live.textContent = auto ? "1분마다 자동 갱신 중" : "자동 갱신 꺼짐"; }
+      if (r.ok) {
+        const m = apply(await r.json());
+        live.textContent = (auto ? "1분마다 자동 갱신 중" : "자동 갱신 꺼짐") + (m ? ` · 바뀐 칸 ${m}` : "");
+      }
       else live.textContent = `갱신 실패 (HTTP ${r.status}) — 1분 뒤 다시 시도`;
     } catch (e) { live.textContent = "갱신 실패 — 1분 뒤 다시 시도"; }
     busy = false;
