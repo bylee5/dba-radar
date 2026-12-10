@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import json
 import random
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -449,6 +450,13 @@ class FakeClient:
                         {"Name": "ReplicationInstanceIdentifier", "Value": ri},
                         {"Name": "ReplicationTaskIdentifier", "Value": t["ReplicationTaskArn"].rsplit(":", 1)[-1]}]})
             return {"Metrics": out}
+        if Namespace == "CWAgent" and not Dimensions:  # 서버 상태: 리전의 모든 인스턴스 (지표 이름만)
+            out = []
+            for i in self.d.get("ec2", []):
+                if "mongo" in i["InstanceId"]:
+                    out += [m for m in self._cloudwatch_list_metrics(Namespace=Namespace, Dimensions=[{"Name": "InstanceId", "Value": i["InstanceId"]}])["Metrics"]
+                            if not kw.get("MetricName") or m["MetricName"] == kw["MetricName"]]
+            return {"Metrics": out}
         iid = (Dimensions or [{}])[0].get("Value", "")
         if Namespace != "CWAgent" or "mongo" not in iid:
             return {"Metrics": []}
@@ -594,6 +602,32 @@ class FakeVCenter:
     def post(self, path, body):
         v = {x[0]: x for x in _VMS}[body["object_id"]["id"]]
         return [f"{k}={val}" for k, val in v[11].items()]
+
+
+class FakeVim:
+    """vCenter vim25 (서버 상태) 흉내: VM 마다 CPU · 활성 메모리 · 게스트 디스크."""
+
+    def __init__(self, conf):
+        self.conf = conf
+
+    def vm_stats(self):
+        out = {}
+        for i, v in enumerate(_VMS):
+            on = v[2] == "POWERED_ON"
+            cpu_pct = [35, 62, 93, 18, 0, 84][i % 6]
+            mem_pct = [48, 71, 88, 92, 0, 40][i % 6]
+            data_pct = [57, 83, 66, 0, 0, 95][i % 6]
+            disks = [{"path": "/", "capacity": 50 * 1024 ** 3, "free": 30 * 1024 ** 3}]
+            if data_pct:
+                cap = 500 * 1024 ** 3
+                disks.append({"path": "/data", "capacity": cap, "free": cap * (100 - data_pct) / 100})
+            elif "Windows" in v[10]:
+                disks = [{"path": "C:\\", "capacity": 120 * 1024 ** 3, "free": 40 * 1024 ** 3}]
+            out[v[0]] = {"power": "poweredOn" if on else "poweredOff",
+                         "cpu_mhz": cpu_pct * v[3] * 26 if on else 0, "cpu_max_mhz": v[3] * 2600,
+                         "mem_mb": v[4] * mem_pct / 100 if on else 0, "mem_total_mb": v[4],
+                         "disks": disks if on else []}
+        return out
 
 
 DEMO_CONFIG["vmware"] = [{"name": "vcenter-pangyo", "host": "vcenter.corp.local", "name_patterns": ["*db*"]}]
@@ -749,7 +783,7 @@ def _cloudwatch_list_metrics(self, Namespace=None, MetricName=None, **kw):
             out.append({"MetricName": MetricName, "Dimensions": [{"Name": "BucketName", "Value": b[0]},
                                                                  {"Name": "StorageType", "Value": st}]})
         return {"Metrics": out}
-    return _orig_lm(self, Namespace=Namespace, **kw)
+    return _orig_lm(self, Namespace=Namespace, **({"MetricName": MetricName} if MetricName else {}), **kw)
 
 
 def _cloudwatch_get_metric_data(self, MetricDataQueries, StartTime, EndTime, **kw):
@@ -913,6 +947,24 @@ _ALI.update({
          "DBNodeId": "pi-bp1w01", "SQLText": "UPDATE score SET v = v + 1 WHERE uid = 7"}]}, "TotalRecordCount": 1},
 })
 
+# 알리바바 CloudMonitor 마지막 값 (서버 상태 데모)
+_ALI_CMS = {
+    ("cn-shanghai", "CpuUsage"): [{"instanceId": "rm-uf6demo01", "Average": 72.4}, {"instanceId": "rr-uf6demo02", "Average": 21.0}],
+    ("cn-shanghai", "MemoryUsage"): [{"instanceId": "rm-uf6demo01", "Average": 91.2}, {"instanceId": "rr-uf6demo02", "Average": 55.0}],
+    ("cn-shanghai", "DiskUsage"): [{"instanceId": "rm-uf6demo01", "Average": 64.0}, {"instanceId": "rr-uf6demo02", "Average": 61.5}],
+    ("cn-shanghai", "MySQL_ThreadsConnected"): [{"instanceId": "rm-uf6demo01", "Average": 182}, {"instanceId": "rr-uf6demo02", "Average": 37}],
+    ("cn-shanghai", "CPUUtilization"): [{"instanceId": "i-uf6demodb", "Average": 41.0}],
+    ("cn-shanghai", "memory_usedutilization"): [{"instanceId": "i-uf6demodb", "Average": 83.5}],
+    ("cn-shanghai", "diskusage_utilization"): [{"instanceId": "i-uf6demodb", "device": "/dev/vda1", "mountpoint": "/", "Average": 40.0},
+                                               {"instanceId": "i-uf6demodb", "device": "/dev/vdb", "mountpoint": "/data", "Average": 77.0}],
+    ("cn-hangzhou", "cluster_cpu_utilization"): [{"clusterId": "pc-bp1demo", "nodeId": "pi-bp1w01", "Average": 55.0},
+                                                 {"clusterId": "pc-bp1demo", "nodeId": "pi-bp1r01", "Average": 12.0}],
+    ("cn-hangzhou", "cluster_memory_utilization"): [{"clusterId": "pc-bp1demo", "nodeId": "pi-bp1w01", "Average": 68.0},
+                                                    {"clusterId": "pc-bp1demo", "nodeId": "pi-bp1r01", "Average": 45.0}],
+    ("cn-hangzhou", "cluster_total_connections"): [{"clusterId": "pc-bp1demo", "nodeId": "pi-bp1w01", "Average": 240},
+                                                   {"clusterId": "pc-bp1demo", "nodeId": "pi-bp1r01", "Average": 96}],
+}
+
 _OSS_LIST = b"""<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult><Buckets>
 <Bucket><Name>cn-order-backup</Name><Location>oss-cn-shanghai</Location><CreationDate>2024-03-02T01:00:00.000Z</CreationDate><StorageClass>Standard</StorageClass></Bucket>
 <Bucket><Name>cn-static-public</Name><Location>oss-cn-hangzhou</Location><CreationDate>2023-07-01T01:00:00.000Z</CreationDate><StorageClass>Standard</StorageClass></Bucket>
@@ -963,6 +1015,8 @@ def demo_ali_call(self, product, region, action, params=None):
         return {"DtsJobList": _ALI_DTS.get((params or {}).get("JobType"), []) if region == "cn-shanghai" else []}
     if action == "GetCallerIdentity":
         return {"AccountId": "1234567890123456"}
+    if product == "cms" and action == "DescribeMetricLast":
+        return {"Code": "200", "Datapoints": json.dumps(_ALI_CMS.get((region, params["MetricName"]), []))}
     if product == "mongo":
         raise AliError("Forbidden.RAM", "User not authorized to operate on the specified resource.", 403)
     return _ALI.get((product, region, action)) or {}

@@ -60,7 +60,7 @@ def collect_polardb(acct: AliAccount, region: str, settings: dict) -> list[dict]
             maintenance_window=attr.get("MaintainTime"),
             backup_retention=int(bk["DataLevel1BackupRetentionPeriod"]) if str(bk.get("DataLevel1BackupRetentionPeriod") or "").isdigit() else None,
             backup_window=bk.get("PreferredBackupTime"), created=parse_time(c.get("CreateTime")),
-            raw={"DBType": c.get("DBType"), "Category": c.get("Category")}, **common))
+            raw={"DBType": c.get("DBType"), "Category": c.get("Category"), "StorageUsed": c.get("StorageUsed")}, **common))
         for n in nodes:
             rows.append(base_row(
                 acct, region, "PolarDB", "instance", n["DBNodeId"],

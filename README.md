@@ -15,6 +15,7 @@
 | **DB 로그** | (AWS CloudWatch Logs) RDS/DocDB 로그 내보내기, EC2 DB 에서 CloudWatch Agent/CLI 로 전송한 로그, DMS 태스크 로그: **보관 기간**, 용량, KMS, 연결된 DB 확인. **로그 보기** 화면에서 스트림, 기간, 필터 패턴으로 조회 |
 | **데이터 복제** | AWS DMS 와 알리바바 DTS 를 한 화면에 (`전체 / AWS DMS / 알리바바 DTS` 탭). DMS: 복제 인스턴스, 복제 작업(진행률, 테이블 상태, 마지막 오류), 엔드포인트, Serverless → 작업 상세(테이블 통계, 설정, 로그 링크) · DTS: 이전·동기화 작업, 진행률, 지연 |
 | **S3** · **Lambda** | S3 버킷: 용량·객체 수, 퍼블릭 여부, 암호화, 버전 관리, 수명 주기, 복제, 액세스 로그 · Lambda 함수: 런타임(지원 종료 표시), 24시간 호출·오류·스로틀, VPC, 로그 보관 기간, **연결된 DB**(환경변수의 DB 주소·보안그룹 허용 관계, 환경변수 값은 저장·표시하지 않음) |
+| **서버 상태** | 서버마다 지금의 **CPU · 메모리 · /data 사용률과 DB 연결 수** 타일 (80% 이상 노랑, 90% 이상 빨강, 문제 있는 서버가 앞). AWS CloudWatch · 알리바바 CloudMonitor · vCenter 에서 화면을 열 때 바로 조회 → 아래 [서버 상태](#서버-상태) |
 
 ## 빠른 시작
 
@@ -103,7 +104,7 @@ accounts:
 | `Dms` | DMS | 복제 인스턴스·태스크·엔드포인트·테이블 통계·Serverless |
 | `S3` | S3 | 버킷 목록·암호화·버전 관리·퍼블릭 액세스 차단·정책 상태·수명 주기·로그·복제·태그·객체 잠금 |
 | `Lambda` | Lambda | `lambda:ListFunctions` |
-| `Metrics` | 메트릭, DB 상세, DMS, S3 용량, Lambda 호출·오류 | `cloudwatch:GetMetricData`, `cloudwatch:ListMetrics` |
+| `Metrics` | 서버 상태, DB 상세, DMS, S3 용량, Lambda 호출·오류 | `cloudwatch:GetMetricData`, `cloudwatch:ListMetrics` |
 | `SecurityVersions` | 보안취약점 | 엔진 버전·업그레이드 대상, 메이저 버전 지원 종료일 |
 | `Events` | 이벤트 | RDS/DocDB·DMS 이벤트와 이벤트 구독, EventBridge 규칙, SNS 구독 |
 | `MaintenanceAndRecommendations` | 유지관리, 권장사항 | 대기 중인 유지관리, RDS 권장사항, EC2 예약 이벤트 |
@@ -221,7 +222,7 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 - 엔진·버전·포트: vSphere 태그 범주 `DBEngine` / `DBVersion` / `DBPort` → 설정 `overrides` → VM 이름 순으로 판단합니다.
   버전을 알아야 **보안취약점** 화면 판정(CVE)이 됩니다.
 - **접속 검사**는 VM IP 로 TCP 연결을 시도합니다(보안그룹 판정 없음). **변경 이력**, DB 엔진 탭, 필터, CSV 에도 포함됩니다.
-- CloudWatch 로그·메트릭·이벤트·유지관리는 AWS 전용이라 VM 에는 표시되지 않습니다.
+- CloudWatch 로그·지표 그래프·이벤트·유지관리는 AWS 전용이라 VM 에는 표시되지 않습니다. 서버 상태 화면의 CPU · 메모리 · /data 는 vCenter 에서 읽습니다.
 - `probe.enabled: true` 면 엔진·버전을 모르는 VM 의 DB 기본 포트(3306·5432·1521·1433·27017)에 접속해 엔진을 판단합니다(로그인 안 함).
   MySQL/MariaDB 는 접속 인사 패킷, SQL Server 는 PRELOGIN 응답으로 버전까지 **확인**하고, 그 외는 열린 포트로 **추정**합니다
   (인벤토리 엔진 옆 `확인` / `추정` 표시, 상세 화면 "엔진 판단 근거").
@@ -241,7 +242,7 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 | 접속 검사 위치 | `type: ec2` (자기 자신, `mode: local`) | `type: ecs` (자기 자신, `mode: local`) |
 | 구분 | `site_name: DBA Radar · AWS` | `site_name: DBA Radar · 알리바바` |
 
-- AWS 계정이 없는 설치본은 AWS 전용 메뉴(내부 도메인 · 로드밸런서 · DB 로그 · S3 · Lambda · 메트릭 · 이벤트 · 유지관리)와
+- AWS 계정이 없는 설치본은 AWS 전용 메뉴(내부 도메인 · 로드밸런서 · DB 로그 · S3 · Lambda · 이벤트 · 유지관리)와
   대시보드의 AWS 카드·목록을 숨기고, 데이터 복제 화면에는 DTS 만 표시합니다.
 - `site_links` 로 서로의 주소를 넣으면 상단에 다른 설치본으로 가는 링크가 표시됩니다.
 - 변경 이력·접속 검사 결과는 설치본마다 따로 저장됩니다 (`data/`).
@@ -266,7 +267,9 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 | S3 · OSS | 버킷: 용량 · 객체 수, 공개 여부(ACL · 정책 · 퍼블릭 액세스 차단), 암호화, 버전 관리, 수명 주기 (6시간 주기) | OSS `ListBuckets` · `GetBucketInfo` · `GetBucketStat` · `GetBucketPublicAccessBlock` · `GetBucketPolicyStatus` · `GetBucketLifecycle` |
 | Lambda · FC | Function Compute 3.0 함수: 런타임(지원 종료 표시), VPC, **연결된 DB**(환경변수 호스트, 값은 저장 안 함) | fc `ListFunctions` (ACS3 서명) |
 
-알리바바의 지표(CloudMonitor)는 아직 지원하지 않습니다 — 메트릭 화면 · 지표 임계값 알림 · Lambda/FC 호출 수는 AWS 만.
+| 서버 상태 | RDS · PolarDB · ECS 의 CPU · 메모리 · 디스크 사용률 · 연결 수 (화면을 열 때, 리전 · 지표마다 한 번) | cms `DescribeMetricLast` |
+
+알리바바 지표(CloudMonitor)는 서버 상태 화면에서만 씁니다 — DB 상세의 지표 그래프 · 지표 임계값 알림 · Lambda/FC 호출 수는 AWS 만.
 
 - **자격증명 (키 없이)**: `alicloud.auth.credential_source` 로 출발점을 정하고 각 계정 RAM Role 을 STS AssumeRole 합니다.
 
@@ -292,8 +295,8 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
 - **주의 — 서버 위치**: ECS 인스턴스 RAM 역할은 **알리바바 ECS 위에서만** 얻을 수 있습니다. DBA Radar 를 AWS EC2 에서 운영하면
   키 없이 알리바바를 조회할 방법이 `oidc`(AWS 쪽에서 발급한 OIDC 토큰을 알리바바 OIDC 공급자로 신뢰) 뿐이므로,
   알리바바 ECS 에 DBA Radar(또는 수집 전용 인스턴스)를 따로 두는 구성을 검토하세요.
-- **RAM 권한 (읽기 전용)**: RDS · PolarDB · MongoDB · ECS · VPC · DTS · PrivateZone · SLB(CLB) · ALB · NLB · OSS · FC 의 ReadOnly 시스템 정책
-  (예: `AliyunPrivateZoneReadOnlyAccess`, `AliyunSLBReadOnlyAccess`, `AliyunALBReadOnlyAccess`, `AliyunNLBReadOnlyAccess`,
+- **RAM 권한 (읽기 전용)**: RDS · PolarDB · MongoDB · ECS · VPC · DTS · PrivateZone · SLB(CLB) · ALB · NLB · OSS · FC · CloudMonitor 의 ReadOnly 시스템 정책
+  (예: `AliyunCloudMonitorReadOnlyAccess` — 서버 상태, `AliyunPrivateZoneReadOnlyAccess`, `AliyunSLBReadOnlyAccess`, `AliyunALBReadOnlyAccess`, `AliyunNLBReadOnlyAccess`,
   `AliyunOSSReadOnlyAccess`, `AliyunFCReadOnlyAccess` — 권한이 없는 제품은 그 화면만 비고 나머지는 동작)
   (예: `AliyunRDSReadOnlyAccess`, `AliyunPolardbReadOnlyAccess`, `AliyunMongoDBReadOnlyAccess`,
   `AliyunECSReadOnlyAccess`, `AliyunVPCReadOnlyAccess`, `AliyunDTSReadOnlyAccess` — 정확한 정책 이름은 RAM 콘솔에서 확인).
@@ -304,7 +307,7 @@ AWS · 알리바바 · VMware 가 같은 기능을 다르게 부르는 경우 �
   경로는 'AWS → 알리바바', '사내 → VPN/전용선 → 알리바바' 로 표시되며, 실제 연결 여부는 실측(에이전트)으로 확정합니다.
   AWS 의 검사 위치에서 인터넷으로 나갈 때는 NAT 공인 IP 가 출발지가 되므로, 화이트리스트 판정은 참고용입니다.
 - **자체 점검**: 화이트리스트 `0.0.0.0/0`, 구독(선불) 30일 내 만료, 퍼블릭 연결 주소, 삭제 방지·백업 보관 기간.
-- **아직 지원하지 않음 (2차)**: CloudMonitor 지표, SLS·슬로우 로그, 이벤트, 유지관리 일정, 엔진 마이너 버전 기반 보안취약점 분석
+- **아직 지원하지 않음 (2차)**: CloudMonitor 지표 그래프 · 지표 알림, SLS·슬로우 로그, 이벤트, 유지관리 일정, 엔진 마이너 버전 기반 보안취약점 분석
   (관리형 DB 는 API 가 메이저 버전만 주므로 보안취약점 화면에서 '확인 불가'로 표시).
 - **비용**: 알리바바 OpenAPI 조회 호출은 과금되지 않습니다 (API 호출 빈도 제한만 있음).
 
@@ -411,6 +414,31 @@ python -m dbaradar.notify --test   # 각 받는 곳으로 테스트 메시지
   DB 상세 화면에도 "이 DB 를 사용하는 Lambda" 로 표시됩니다.
 - 지원 종료 런타임 기준은 `lambda.deprecated_runtimes`, 임박 기준은 `lambda.ending_runtimes` 로 바꿀 수 있습니다.
 - 필요한 권한: IAM 정책의 `S3`, `Lambda` 항목 (`s3:ListAllMyBuckets` 와 버킷 설정 조회 권한, `lambda:ListFunctions`).
+
+## 서버 상태
+
+메뉴 **서버 상태**(주소 `/metrics`)는 DB 서버마다 타일 하나에 지금의 값 네 칸을 보여 줍니다.
+
+| 칸 | AWS RDS | Aurora · DocDB | EC2 설치형 | 알리바바 RDS · PolarDB · ECS | 사내 VM |
+|---|---|---|---|---|---|
+| cpu | `CPUUtilization` | 같음 | `CPUUtilization` | `CpuUsage` · `cluster_cpu_utilization` · `CPUUtilization` | vCenter quickStats (사용 MHz ÷ 최대 MHz) |
+| mem | 여유 메모리(`FreeableMemory`) ÷ 인스턴스 메모리 | 같음 | CloudWatch Agent `mem_used_percent` | `MemoryUsage` · `cluster_memory_utilization` · `memory_usedutilization`(클라우드 모니터 에이전트) | 활성 게스트 메모리 ÷ 할당 메모리 |
+| data | 여유 스토리지 ÷ 할당 스토리지 | 클러스터 볼륨 **사용량만** (자동 확장이라 % 없음) | Agent `disk_used_percent` 의 `/data` | `DiskUsage` · PolarDB 사용량만 · ECS `diskusage_utilization`(`/data` 마운트, 없으면 가장 높은 장치) | VMware Tools 게스트 디스크의 `/data` |
+| conn | `DatabaseConnections` | 같음 | 없음 | MySQL `MySQL_ThreadsConnected` (그 밖의 엔진은 연결 사용률 %) · `cluster_total_connections` · ECS 없음 | 없음 |
+
+- 색: CPU · 메모리 · /data 가 **80% 이상 노랑, 90% 이상 빨강**. 연결 수는 서버마다 최대치가 달라 색이 없습니다. 값이 없으면 회색이고 마우스를 올리면 이유가 나옵니다.
+- 화면을 열 때 바로 조회하고 1분 동안 결과를 다시 씁니다 (계정 · 리전 · vCenter 별 병렬). 전체 조회가 끝날 때마다 백그라운드로 한 번 더 조회해 **대시보드 '서버 상태' 카드**(빨강 · 노랑 수)를 갱신합니다.
+- 사내 VM 은 REST API 에 사용률이 없어 vCenter SOAP(`/sdk`, vim25)로 읽습니다. 같은 읽기 전용 계정 · 비밀번호 환경변수를 씁니다.
+- 기준 바꾸기 (`config.yaml`):
+
+  ```yaml
+  server_status:
+    warn: 80              # 노랑
+    bad: 90               # 빨강
+    data_path: /data      # 데이터 디스크 경로 (EC2 Agent · ECS · VM)
+    ali_metrics:          # 알리바바 CloudMonitor 지표 이름이 다르면 바꾸기 (콘솔 지표 이름 그대로)
+      PolarDB: {conn: cluster_total_connections}
+  ```
 
 ## 임직원 (사내 HR API · Slack 프로필)
 
@@ -520,11 +548,12 @@ dbaradar/
     dms.py · events.py      DMS / RDS · DMS 이벤트 · 이벤트 구독
     elb.py · maintenance.py ELB / 유지관리 · 권장사항
     s3.py · lambdas.py      S3 버킷 / Lambda 함수 (lambda 는 파이썬 예약어라 lambdas)
-    metrics.py              CloudWatch 지표 → 차트
+    metrics.py              CloudWatch 지표 → 차트 (DB 상세)
   alicloud/                 알리바바 조회 (SDK 없음)
     client.py               API 클라이언트 · 서명 · 자격증명 (ECS RAM 역할 / OIDC / 프로파일 / 환경변수)
     base.py                 수집기 공통 (리전 미지원 · 세부 조회 권한 없음 · 화이트리스트)
     rds.py · polardb.py · mongo.py · ecs.py · dts.py
+  serverstatus.py           서버 상태 — CloudWatch · CloudMonitor · vCenter(vim25 SOAP) 에서 CPU · 메모리 · /data · 연결 수
   people/                   임직원 — hr(사내 HR API) · slack(Web API · 프로필 해석) · tenure(입사일 · 근무 개월)
                             · directory(목록 저장 · HR/Slack 합치기 · 입사/퇴사 비교)
   notify/                   Slack 알림 — catalog(알림 항목) · alerts(데이터 항목 판정) · metrics(지표) · dedup(반복 방지) · slack(웹훅 전송)
@@ -569,4 +598,5 @@ python -m unittest tests.test_vmware -v           # 파일 하나만
 | `test_notify_server_mute.py` | 알림 × 서버 음소거(그 알림 · 그 서버만, 해소 포함, 모든 받는 곳), 항목마다 서버 식별, 고를 수 있는 서버 목록(도메인 레코드 포함), 상태 표의 음소거 표시, 화면 음소거 · 해제 |
 | `test_inventory_logs.py` | 인벤토리 로그 링크(종류 순서 · 엔진별 오류 필터 · Aurora 멤버 스트림), 오류 건수 API, 미리 조회, 알리바바 · VM 은 그대로 |
 | `test_alicloud_extra.py` | 알리바바 OSS 서명(공식 예제) · ACS3 서명, DB 로그, 유지관리 · 이벤트(범주), PrivateZone(PTR 제외), CLB/ALB/NLB(권한 없는 제품 건너뜀), OSS(공개 판정), FC(환경변수 값 미저장), 화면 · 리소스 연결 |
+| `test_serverstatus.py` | 서버 상태: 색 기준 · 정렬, CloudWatch(RDS 메모리 % · 스토리지 % · Aurora 볼륨 · EC2 Agent /data), CloudMonitor(리전당 한 번 · 페이지 · 마운트 경로 · 지표 실패), vCenter SOAP(로그인 쿠키 · 이스케이프 · 페이지 · 오류), 화면 · 대시보드 카드 |
 | `test_structure.py` | 모든 모듈 import, 예전 모듈 제거 확인, 수집기 · 데이터셋 · 화면 라우트 연결 |

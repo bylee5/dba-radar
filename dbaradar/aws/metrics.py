@@ -29,15 +29,6 @@ EC2_CHARTS = [
     ("net", "네트워크 처리량", "bytes/s", [("수신", "NetworkIn", "Sum"), ("송신", "NetworkOut", "Sum")]),
 ]
 
-# 비교 화면에서 쓸 수 있는 지표 (DB 종류가 달라도 단위가 같은 것만)
-COMPARE = {
-    "cpu": ("CPU 사용률", "%"),
-    "iops": ("IOPS (읽기+쓰기)", "count/s"),
-    "net": ("네트워크 (수신+송신)", "bytes/s"),
-    "conn": ("DB 연결 수", "count"),
-}
-
-
 def pick_period(hours: float, ec2: bool) -> int:
     p = 60 if hours <= 3 else 300 if hours <= 24 else 900 if hours <= 72 else 3600
     return max(p, 300) if ec2 else p
@@ -173,41 +164,6 @@ def db_charts(acct, db: dict, members: list[dict], hours: float) -> dict:
         c["empty"] = not any(s["points"] for s in c["series"])
     return {"charts": charts, "period": period, "start": int(start.timestamp() * 1000),
             "end": int(end.timestamp() * 1000), "notes": notes}
-
-
-def compare_series(acct, region: str, dbs: list[dict], metric: str, hours: float) -> list[dict]:
-    """같은 계정/리전의 여러 DB 를 한 지표로 비교. 반환: [{key, name, points}]."""
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(hours=hours)
-    period = pick_period(hours, ec2=True)  # EC2 와 섞이므로 5분 이상
-    batch = _Batch(acct.client("cloudwatch", region), start, end, period)
-    plan = []
-    for d in dbs:
-        ec2 = d["kind"] == "EC2"
-        if metric == "conn" and ec2:
-            continue
-        if ec2:
-            dims, ns = {"InstanceId": d["id"]}, "AWS/EC2"
-            names = {"cpu": [("CPUUtilization", "Average")], "iops": [("EBSReadOps", "Sum"), ("EBSWriteOps", "Sum")],
-                     "net": [("NetworkIn", "Sum"), ("NetworkOut", "Sum")]}[metric]
-        else:
-            dims, ns = {"DBInstanceIdentifier": d["id"]}, _namespace(d["kind"])
-            names = {"cpu": [("CPUUtilization", "Average")], "iops": [("ReadIOPS", "Average"), ("WriteIOPS", "Average")],
-                     "net": [("NetworkReceiveThroughput", "Average"), ("NetworkTransmitThroughput", "Average")],
-                     "conn": [("DatabaseConnections", "Average")]}[metric]
-        qs = [batch.add(ns, m, dims, st, per_second=st == "Sum") for m, st in names]
-        plan.append((d, qs))
-    data = batch.run()
-    out = []
-    for d, qs in plan:
-        acc: dict[int, float] = {}
-        for q in qs:
-            for t, v in data.get(q, []):
-                acc[t] = acc.get(t, 0) + v  # 읽기+쓰기, 수신+송신 합산
-        pts = sorted([t, round(v, 4)] for t, v in acc.items())
-        out.append({"key": d["key"], "name": d["label"], "account": d["account"], "region": d["region"],
-                    "kind": d["kind"], "points": pts})
-    return out
 
 
 # --------------------------------------------------------------------------- DMS

@@ -27,7 +27,7 @@
     <a href="{{ url_for('lambdas') }}?{{ qs(show=None) }}" class="{{ 'on' if ep == 'lambdas' }}{{ ' off' if vm_off }}" title="AWS Lambda · 알리바바 Function Compute">{{ 'Lambda · FC' if has_aws and has_ali else ('Function Compute' if has_ali else 'Lambda') }}</a>
     {% endif %}
     {% if has_aws %}
-    <a href="{{ url_for('metrics_compare') }}?{{ qs(metric=None, hours=None, kind=None) }}" class="{{ 'on' if ep == 'metrics_compare' }}{{ ' off' if aws_off }}" title="AWS CloudWatch 지표 (알리바바 CloudMonitor 는 아직 미지원)">메트릭</a>
+    <a href="{{ url_for('server_status') }}?{{ qs(kind=None, lv=None, fresh=None) }}" class="{{ 'on' if ep == 'server_status' }}" title="서버마다 지금의 CPU · 메모리 · /data · 연결 수 (AWS CloudWatch · 알리바바 CloudMonitor · vCenter)">서버 상태</a>
     {% endif %}
     <a href="{{ url_for('versions') }}?{{ qs(v=None, kind=None) }}" class="{{ 'on' if ep == 'versions' }}">보안취약점</a>
     <a href="{{ url_for('network') }}?{{ qs(v=None, kind=None) }}" class="{{ 'on' if ep == 'network' }}">접속 검사</a>

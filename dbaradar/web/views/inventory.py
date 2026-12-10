@@ -10,6 +10,7 @@ from flask import abort, request
 
 from ... import alicloud
 from ...aws import metrics as mx
+from ...serverstatus import summary
 from ...checks import run_checks
 from ...notify import logs_attach
 from ...service import TTLCache
@@ -266,44 +267,25 @@ def api_metrics():
     return data
 
 
-@app.route("/metrics")
-def metrics_compare():
-    snap = fsnap()
-    metric = request.args.get("metric", "cpu")
-    if metric not in mx.COMPARE:
-        metric = "cpu"
-    kind = request.args.get("kind", "")
-    hours = hours_param()
-    dbs = [d for d in snap["dbs"] if d["role"] == "instance" and d["kind"] != "VM" and d.get("cloud", "aws") == "aws"
-           and (not kind or d["kind"] == kind)]
-    groups: dict = {}
-    for d in dbs:
-        groups.setdefault((d["account"], d["region"]), []).append(d)
+STATUS_LEVELS = [("", "전체"), ("issue", "문제만"), ("ok", "정상"), ("na", "값 없음"), ("stopped", "중지")]
 
-    def load(acct_region, items):
-        a, r = acct_region
-        key = ("cmp", a, r, metric, hours, tuple(sorted(x["key"] for x in items)))
-        return METRIC_CACHE.get(key, lambda: mx.compare_series(svc()._acct(a), r, items, metric, hours))
-    rows, errors = [], []
-    futs = [(g, svc().pool.submit(load, g, items)) for g, items in groups.items()]
-    for g, f in futs:
-        try:
-            rows += f.result()
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{g[0]} / {g[1]}: {type(e).__name__}: {e}")
-    for r in rows:
-        vals = [v for _, v in r["points"]]
-        r["avg"] = sum(vals) / len(vals) if vals else None
-        r["max"] = max(vals) if vals else None
-        r["last"] = vals[-1] if vals else None
-    rows.sort(key=lambda r: (r["max"] is None, -(r["max"] or 0)))
-    title, unit = mx.COMPARE[metric]
-    end = datetime.now(timezone.utc)
-    top = [r for r in rows if r["points"]][:8]
-    chart = {"id": f"compare-{metric}", "title": f"{title} — 최대값 상위 {len(top)}개", "unit": unit,
-             "series": [{"name": f'{r["name"]} ({r["account"]})', "points": r["points"]} for r in top]}
-    opts = {"start": int((end - timedelta(hours=hours)).timestamp() * 1000), "end": int(end.timestamp() * 1000),
-            "period": mx.pick_period(hours, True), "tzOffsetMin": int(core.DISPLAY_TZ.utcoffset(None).total_seconds() // 60)}
-    kinds = sorted({d["kind"] for d in snap["dbs"]})
-    return page("metrics.html", snap=snap, metric=metric, metrics=mx.COMPARE, hours=hours, ranges=RANGES,
-                rows=rows, chart=chart, opts=opts, kinds=kinds, kind=kind, unit=unit, metric_errors=errors)
+
+@app.route("/metrics")
+def server_status():
+    """서버 상태: 서버마다 지금의 CPU · 메모리 · /data · 연결 수 타일 (빨강 → 노랑 → 정상 순)."""
+    snap = fsnap()
+    keys = {d["key"] for d in snap["dbs"]}           # 계정 · 리전 · 클라우드 필터 적용
+    res = svc().server_status(max_age=60 if not request.args.get("fresh") else 0)
+    tiles = [t for t in res["tiles"] if t["key"] in keys]
+    kinds = sorted({t["kind"] for t in tiles})
+    kind = request.args.get("kind", "")
+    if kind:
+        tiles = [t for t in tiles if t["kind"] == kind]
+    sm = summary(tiles)
+    lv = request.args.get("lv", "")
+    if lv == "issue":
+        tiles = [t for t in tiles if t["level"] in ("bad", "warn")]
+    elif lv:
+        tiles = [t for t in tiles if t["level"] == lv]
+    return page("status.html", snap=snap, tiles=tiles, sm=sm, st=res["st"], kinds=kinds, kind=kind, lv=lv,
+                levels=STATUS_LEVELS, status_at=res["at"], status_errors=res["errors"])

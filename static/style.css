@@ -492,3 +492,23 @@ tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); pa
 .pp-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 0 6px 0 0; border: 1px solid var(--line); border-radius: 4px; vertical-align: middle; white-space: nowrap; }
 .pp-tag-k { padding: 0 5px; border-right: 1px solid var(--line); color: var(--muted); font-size: 11px; font-family: inherit; }
 .pp-tag-none { color: var(--muted); border-style: dashed; }
+
+/* 서버 상태 타일 (서버마다 cpu · mem · data · conn 네 칸) */
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 6px; }
+.st-tile { display: block; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); color: var(--text); }
+.st-tile:hover { border-color: var(--accent); text-decoration: none; }
+.st-tile[hidden] { display: none; }
+.st-tile.st-stopped { opacity: .5; }
+.st-name { padding: 4px 8px; font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-cells { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+.st-cell { display: flex; flex-direction: column; align-items: center; padding: 2px 0 3px; }
+.st-cell + .st-cell { border-left: 1px solid rgba(0, 0, 0, .18); }
+.st-cell .k { font-size: var(--fs-xs); opacity: .85; }
+.st-cell .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.lv-ok { background: #16a34a; color: #fff; }
+.lv-warn { background: #eab308; color: #1d2330; }
+.lv-bad { background: #dc2626; color: #fff; }
+.lv-na { background: var(--head); color: var(--muted); }
+.lv-conn { background: var(--accent-soft); color: var(--text); }
+.st-chip { display: inline-block; padding: 0 6px; border-radius: 3px; font-size: var(--fs-xs); }
+.st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }

@@ -218,6 +218,13 @@ checks:                         # 권장사항 > 자체 점검 기준
 #   trusted_proxies: 0          # 앞단 프록시 · 로드밸런서 수 — X-Forwarded-For 의 오른쪽부터 이 수만큼 거슬러 간 주소를 IP 로 기록
 #   exclude: [/static/, /api/]  # 조회 요청을 기록하지 않을 주소 (앞부분 일치) — 변경 요청(POST 등)은 항상 기록
 
+# server_status:                # 서버 상태 화면 (CPU · 메모리 · /data · 연결 수 타일)
+#   warn: 80                     # 이 % 이상 노랑
+#   bad: 90                      # 이 % 이상 빨강
+#   data_path: /data             # 데이터 디스크 경로 (EC2 CloudWatch Agent · 알리바바 ECS · 사내 VM)
+#   ali_metrics:                 # 알리바바 CloudMonitor 지표 이름 바꾸기 (기본값은 README 참고)
+#     PolarDB: {conn: cluster_total_connections}
+
 # people:                       # 임직원 (사내 HR API · Slack 프로필 — 메일 주소로 묶고 HR 값 우선)
 #   hr:                         # 사내 HR API (없으면 Slack 만)
 #     active_url: https://login.example.com/v1/user/list/active      # 재직자 (외부 인력 포함)

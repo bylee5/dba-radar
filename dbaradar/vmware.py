@@ -431,3 +431,141 @@ def vcenters(settings: dict) -> list[dict]:
     v = settings.get("vmware") or []
     items = [v] if isinstance(v, dict) else list(v)
     return [{**x, "name": x.get("name") or x.get("host", "vcenter")} for x in items if x.get("host")]
+
+
+# --------------------------------------------------------------------------- 서버 상태 (vim25 SOAP)
+# REST(vSphere Automation) API 에는 실시간 사용률이 없어, 서버 상태 화면은 vCenter 의 SOAP API(/sdk)로
+# VM 의 quickStats(CPU · 활성 메모리)와 VMware Tools 가 알려 주는 게스트 디스크를 한 번에 읽는다 (읽기 전용).
+VIM_PROPS = ["runtime.powerState", "summary.quickStats.overallCpuUsage", "summary.runtime.maxCpuUsage",
+             "summary.quickStats.guestMemoryUsage", "summary.config.memorySizeMB", "guest.disk"]
+
+
+def _xml_escape(s: str) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;").replace("'", "&apos;"))
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _child(el, name):
+    return next((c for c in el if _local(c.tag) == name), None)
+
+
+def _children(el, name):
+    return [c for c in el if _local(c.tag) == name]
+
+
+class VimClient:
+    """vCenter vim25 SOAP (표준 라이브러리만 사용). http(url, body, headers) → (status, headers, bytes) 로 바꿔 끼울 수 있다."""
+
+    def __init__(self, conf: dict, http=None):
+        base = VCenterClient(conf)  # 호스트 · 계정 · 인증서 설정을 그대로 쓴다
+        self.host, self.user, self.password = base.host, base.user, base.password
+        self.timeout, self.ctx = base.timeout, base.ctx
+        self.http = http or self._urlopen
+        self.cookie = ""
+
+    def _urlopen(self, url, body, headers):
+        req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers or {}), e.read()
+
+    def call(self, body: str):
+        import xml.etree.ElementTree as ET
+        env = ('<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"'
+               ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="urn:vim25"><soapenv:Body>'
+               f'{body}</soapenv:Body></soapenv:Envelope>')
+        headers = {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "urn:vim25/7.0", "User-Agent": "dba-radar"}
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+        status, rh, raw = self.http(f"https://{self.host}/sdk", env.encode(), headers)
+        for k, v in rh.items():
+            if k.lower() == "set-cookie" and "vmware_soap_session" in v:
+                self.cookie = v.split(";", 1)[0]
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            raise VCenterError(f"vCenter SOAP 응답을 읽을 수 없음 (HTTP {status})") from None
+        body_el = _child(root, "Body")
+        if body_el is None or not len(body_el):
+            raise VCenterError(f"vCenter SOAP 응답이 비어 있음 (HTTP {status})")
+        resp = body_el[0]
+        if _local(resp.tag) == "Fault":
+            fs = _child(resp, "faultstring")
+            raise VCenterError(f"vCenter: {(fs.text if fs is not None else '') or 'SOAP fault'} (HTTP {status})")
+        return resp
+
+    def vm_stats(self) -> dict:
+        """{moref: {power, cpu_mhz, cpu_max_mhz, mem_mb, mem_total_mb, disks: [{path, capacity, free}]}}"""
+        if not self.user or not self.password:
+            raise VCenterError("vCenter 계정이 없습니다 (username 설정 + 환경변수 password_env)")
+        sc = _child(self.call('<RetrieveServiceContent><_this type="ServiceInstance">ServiceInstance</_this>'
+                              '</RetrieveServiceContent>'), "returnval")
+
+        def ref(name):
+            el = _child(sc, name)
+            return el.get("type"), el.text
+
+        pc, sm, vm_mgr, root = ref("propertyCollector"), ref("sessionManager"), ref("viewManager"), ref("rootFolder")
+        self.call(f'<Login><_this type="{sm[0]}">{sm[1]}</_this><userName>{_xml_escape(self.user)}</userName>'
+                  f'<password>{_xml_escape(self.password)}</password></Login>')
+        try:
+            view = _child(self.call(f'<CreateContainerView><_this type="{vm_mgr[0]}">{vm_mgr[1]}</_this>'
+                                    f'<container type="{root[0]}">{root[1]}</container><type>VirtualMachine</type>'
+                                    '<recursive>true</recursive></CreateContainerView>'), "returnval").text
+            paths = "".join(f"<pathSet>{p}</pathSet>" for p in VIM_PROPS)
+            resp = self.call(f'<RetrievePropertiesEx><_this type="{pc[0]}">{pc[1]}</_this><specSet>'
+                             f'<propSet><type>VirtualMachine</type>{paths}</propSet>'
+                             f'<objectSet><obj type="ContainerView">{view}</obj><skip>true</skip>'
+                             '<selectSet xsi:type="TraversalSpec"><name>v</name><type>ContainerView</type><path>view</path>'
+                             '<skip>false</skip></selectSet></objectSet></specSet><options><maxObjects>500</maxObjects></options>'
+                             '</RetrievePropertiesEx>')
+            out: dict = {}
+            for _ in range(200):
+                rv = _child(resp, "returnval")
+                if rv is None:
+                    break
+                for obj in _children(rv, "objects"):
+                    out[_child(obj, "obj").text] = self._parse(obj)
+                token = _child(rv, "token")
+                if token is None:
+                    break
+                resp = self.call(f'<ContinueRetrievePropertiesEx><_this type="{pc[0]}">{pc[1]}</_this>'
+                                 f'<token>{token.text}</token></ContinueRetrievePropertiesEx>')
+            return out
+        finally:
+            try:
+                self.call(f'<Logout><_this type="{sm[0]}">{sm[1]}</_this></Logout>')
+            except Exception:  # noqa: BLE001
+                pass
+
+    @staticmethod
+    def _parse(obj) -> dict:
+        def num(x):
+            try:
+                return float(x)
+            except (TypeError, ValueError):
+                return None
+        s: dict = {"disks": []}
+        for ps in _children(obj, "propSet"):
+            name, val = _child(ps, "name").text, _child(ps, "val")
+            if val is None:
+                continue
+            if name == "guest.disk":
+                for di in _children(val, "GuestDiskInfo"):
+                    p = _child(di, "diskPath")
+                    s["disks"].append({"path": (p.text or "") if p is not None else "",
+                                       "capacity": num(getattr(_child(di, "capacity"), "text", None)),
+                                       "free": num(getattr(_child(di, "freeSpace"), "text", None))})
+            else:
+                key = {"runtime.powerState": "power", "summary.quickStats.overallCpuUsage": "cpu_mhz",
+                       "summary.runtime.maxCpuUsage": "cpu_max_mhz", "summary.quickStats.guestMemoryUsage": "mem_mb",
+                       "summary.config.memorySizeMB": "mem_total_mb"}.get(name)
+                if key:
+                    s[key] = val.text if key == "power" else num(val.text)
+        return s

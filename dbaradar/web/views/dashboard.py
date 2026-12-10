@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from flask import request
 
+from ... import serverstatus
 from ...checks import run_checks
 from ...service import summarize
 from ..context import AWS_DB_SUFFIXES, account_cloud, filters, fsnap, page, sel_cloud, top_level
@@ -66,7 +67,12 @@ def dashboard():
             alert_rows = core.NOTIFIER.status(svc().snapshot(), svc().history)
         except Exception:  # noqa: BLE001
             alert_rows = []
-    return page("dashboard.html", snap=snap, summary=summarize(snap), never=never[:15], failed=failed,
+    # 서버 상태: 백그라운드로 마지막에 조회한 결과 (화면 필터 적용). 아직 없으면 None → '집계 중'
+    srv = svc().status_last
+    if srv:
+        keys = {d["key"] for d in snap["dbs"]}
+        srv = serverstatus.summary([t for t in srv["tiles"] if t["key"] in keys])
+    return page("dashboard.html", snap=snap, summary=summarize(snap), never=never[:15], failed=failed, srv=srv,
                 alert_rows=alert_rows,
                 no_domain=no_domain, orphan=orphan, recent=recent, maint30=maint30, active_recs=active_recs,
                 checks_high=[c for c in checks if c["severity"] == "high"],

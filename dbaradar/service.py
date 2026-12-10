@@ -113,7 +113,8 @@ class TTLCache:
 
 
 class Service:
-    def __init__(self, config: dict, api=aws, account_factory=AccountSession, history=None, vm_client=None):
+    def __init__(self, config: dict, api=aws, account_factory=AccountSession, history=None, vm_client=None,
+                 vim_client=None):
         self.settings = config
         self.history = history
         default_regions = config.get("default_regions") or ["ap-northeast-2"]
@@ -125,6 +126,9 @@ class Service:
         # 사내 VMware vCenter (계정 자리에 vCenter 이름, 리전 자리에 on-prem)
         self.vcenters = vmware.vcenters(config)
         self.vm_client = vm_client or vmware.VCenterClient
+        self.vim_client = vim_client or vmware.VimClient  # 서버 상태 (vim25 SOAP)
+        self.status_last: dict | None = None             # 마지막 서버 상태 (대시보드 카드용)
+        self._status_lock = threading.Lock()
         # Alibaba Cloud (계정 자리에 알리바바 계정 이름, 리전은 알리바바 리전 ID)
         self.ali_accounts = alicloud.accounts(config)
         self.ali_pool = ThreadPoolExecutor(max_workers=int((config.get("alicloud") or {}).get("max_workers", 8)),
@@ -773,6 +777,23 @@ class Service:
             self._wake.set()
         else:
             threading.Thread(target=self._collect, args=(0,), daemon=True).start()
+
+    # ------------------------------------------------------------------ 서버 상태
+    def server_status(self, max_age: float = 60) -> dict:
+        """모든 서버의 지금 CPU · 메모리 · /data · 연결 수 (max_age 초 안의 결과는 다시 쓰고, 동시에 한 번만 조회)."""
+        from . import serverstatus
+        last = self.status_last
+        if last and time.time() - last["ts"] < max_age:
+            return last
+        with self._status_lock:
+            last = self.status_last
+            if last and time.time() - last["ts"] < max_age:
+                return last
+            st = serverstatus.settings(self.settings)
+            res = serverstatus.collect(self, self.snapshot(), st, self.vim_client)
+            res.update(ts=time.time(), summary=serverstatus.summary(res["tiles"]), st=st)
+            self.status_last = res
+            return res
 
     # ------------------------------------------------------------------ on-demand (캐시 X)
     def ali_acct(self, name: str):

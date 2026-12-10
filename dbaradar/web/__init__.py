@@ -36,12 +36,12 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
     """설정을 읽어 Service 를 만들고 백그라운드 수집을 시작한다 (demo=True 면 가짜 응답)."""
     if demo:
         from .. import alicloud, aws
-        from ..demo import DEMO_CONFIG, FakeAccount, FakeVCenter, demo_ali_call, demo_ali_oss, demo_ali_roa
+        from ..demo import DEMO_CONFIG, FakeAccount, FakeVCenter, FakeVim, demo_ali_call, demo_ali_oss, demo_ali_roa
         alicloud.AliAccount.call = demo_ali_call  # 데모: 알리바바 API 대신 고정 응답 (OSS · FC 포함)
         alicloud.AliAccount.oss = demo_ali_oss
         alicloud.AliAccount.roa = demo_ali_roa
         cfg = DEMO_CONFIG
-        core.SERVICE = Service(cfg, api=aws, account_factory=FakeAccount, vm_client=FakeVCenter,
+        core.SERVICE = Service(cfg, api=aws, account_factory=FakeAccount, vm_client=FakeVCenter, vim_client=FakeVim,
                                history=History(os.path.join("data", "history-demo.db")))
         network.NET_DIR = os.path.join("data", "netcheck-demo")  # 데모 결과가 실제 결과와 섞이지 않도록
     else:
@@ -67,7 +67,13 @@ def create_app(config_path: str | None = None, demo: bool = False) -> Flask:
             pass
     network._net_load()
     # 전체 조회가 끝날 때마다: 접속 검사(한 번이라도 실행한 경우) · 보안취약점 분석을 백그라운드로 갱신
-    core.SERVICE.after_refresh = [lambda: network.NET_RAW and network._net_bg(), _warm_versions]
+    def _warm_status():  # 대시보드 '서버 상태' 카드: 전체 조회가 끝날 때마다 백그라운드로 갱신
+        try:
+            core.SERVICE.server_status(max_age=0)
+        except Exception:  # noqa: BLE001
+            pass
+    core.SERVICE.after_refresh = [lambda: network.NET_RAW and network._net_bg(), _warm_versions,
+                                  lambda: threading.Thread(target=_warm_status, name="warm-server-status", daemon=True).start()]
     if not demo:  # 인벤토리 '오류' 링크 건수를 미리 조회
         core.SERVICE.after_refresh.append(lambda: threading.Thread(target=inventory.warm_db_log_errors, name="warm-db-log-errors",
                                                                    daemon=True).start())

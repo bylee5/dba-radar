@@ -91,6 +91,17 @@
 </section>
 
 <section class="cards">
+  {% set srv_n = (srv.bad + srv.warn) if srv else none %}
+  <a class="card {{ 'zero' if srv_n == 0 }}" href="{{ url_for('server_status') }}?{{ qs(lv='issue' if srv_n else None, kind=None) }}">
+    <div class="card-label">서버 상태</div>
+    {% if srv %}
+    <div class="card-num"><span class="{{ 'bad-text' if srv.bad }}">{{ srv.bad }}</span> <span class="muted small">·</span> <span class="{{ 'warn-text' if srv.warn }}">{{ srv.warn }}</span></div>
+    <div class="muted small">빨강 {{ srv.bad }} · 노랑 {{ srv.warn }} / 서버 {{ srv.total }}대</div>
+    {% else %}
+    <div class="card-num muted">…</div>
+    <div class="muted small">집계 중 — 잠시 후 새로 고침</div>
+    {% endif %}
+  </a>
   {% set n = sec.urgent|length if sec else none %}
   <a class="card {{ 'zero' if n == 0 }}" href="{{ url_for('versions') }}?{{ qs(v='urgent' if n else None, kind=None) }}">
     <div class="card-label">보안취약점 긴급</div>

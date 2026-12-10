@@ -47,6 +47,7 @@ PRODUCTS = {
     "pvtz": ("pvtz", "2018-01-01"),            # PrivateZone (내부 도메인, 글로벌)
     "slb": ("slb", "2014-05-15"),              # CLB (예전 SLB)
     "alb": ("alb", "2020-06-16"), "nlb": ("nlb", "2022-04-30"),
+    "cms": ("metrics", "2019-01-01"),          # CloudMonitor (서버 상태: DescribeMetricLast)
 }
 FC_VERSION = "2023-03-30"                      # Function Compute 3.0 (ROA · ACS3 서명)
 DENIED_CODES = ("Forbidden", "NoPermission", "InvalidAccessKeyId", "SignatureDoesNotMatch", "NotAuthorized",
