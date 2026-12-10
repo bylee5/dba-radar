@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from flask import abort, request
+from flask import abort, render_template, request
+from markupsafe import escape
 
 from ... import alicloud
 from ...aws import metrics as mx
@@ -17,6 +18,7 @@ from ...service import TTLCache
 from ...terms import cloud_of
 from .. import core
 from ..context import METRIC_CACHE, RANGES, fsnap, hours_param, page
+from ..filters import f_dt as fmt_dt
 from ..core import VERSION_RESULT, app, svc
 from .aws_pages import BAD_CATS, WARN_CATS
 from .dashboard import REC_TYPES
@@ -270,12 +272,11 @@ def api_metrics():
 STATUS_LEVELS = [("", "전체"), ("issue", "문제만"), ("ok", "정상"), ("na", "값 없음"), ("stopped", "중지")]
 
 
-@app.route("/metrics")
-def server_status():
-    """서버 상태: 서버마다 지금의 CPU · 메모리 · /data · 연결 수 타일 (빨강 → 노랑 → 정상 순)."""
+def _status_view(max_age: float):
+    """서버 상태 화면 · 갱신 API 공통: 화면 필터(계정 · 리전 · 클라우드 · 유형 · 색)를 적용한 타일. 순서는 이름순 고정."""
     snap = fsnap()
-    keys = {d["key"] for d in snap["dbs"]}           # 계정 · 리전 · 클라우드 필터 적용
-    res = svc().server_status(max_age=60 if not request.args.get("fresh") else 0)
+    keys = {d["key"] for d in snap["dbs"]}
+    res = svc().server_status(max_age=max_age)
     tiles = [t for t in res["tiles"] if t["key"] in keys]
     kinds = sorted({t["kind"] for t in tiles})
     kind = request.args.get("kind", "")
@@ -287,5 +288,20 @@ def server_status():
         tiles = [t for t in tiles if t["level"] in ("bad", "warn")]
     elif lv:
         tiles = [t for t in tiles if t["level"] == lv]
-    return page("status.html", snap=snap, tiles=tiles, sm=sm, st=res["st"], kinds=kinds, kind=kind, lv=lv,
-                levels=STATUS_LEVELS, status_at=res["at"], status_errors=res["errors"])
+    return dict(snap=snap, tiles=tiles, sm=sm, st=res["st"], kinds=kinds, kind=kind, lv=lv, levels=STATUS_LEVELS,
+                status_at=res["at"], status_errors=res["errors"])
+
+
+@app.route("/metrics")
+def server_status():
+    """서버 상태: 서버마다 지금의 CPU · 메모리 · /data · 연결 수 타일. 화면에 머무는 동안 1분마다 바뀐 칸만 갱신."""
+    return page("status.html", **_status_view(0 if request.args.get("fresh") else 50))
+
+
+@app.route("/api/server-status")
+def api_server_status():
+    """서버 상태 1분 갱신: 타일 HTML(같은 템플릿) + 요약 숫자. 50초 안의 결과는 다시 써서 여러 화면이 열려 있어도 조회는 한 번."""
+    v = _status_view(50)
+    errors = "".join(f'<div class="alert small">조회 실패 — {escape(e)}</div>' for e in v["status_errors"])
+    return {"html": render_template("_status_tiles.html", **v), "count": len(v["tiles"]), "total": v["sm"]["total"],
+            "bad": v["sm"]["bad"], "warn": v["sm"]["warn"], "at": fmt_dt(v["status_at"]), "errors": errors}

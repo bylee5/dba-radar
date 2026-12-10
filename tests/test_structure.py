@@ -8,7 +8,7 @@ import dbaradar
 from dbaradar import alicloud, aws
 from dbaradar.service import Service
 
-ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/metrics", "/changes", "/inventory", "/db",
+ROUTES = {"/", "/maintenance", "/recommendations", "/tags", "/api/metrics", "/metrics", "/api/server-status", "/changes", "/inventory", "/db",
           "/domains", "/s3", "/lambda", "/elb", "/events", "/network", "/network/run", "/network/targets.json",
           "/network/upload", "/network/clear", "/network/agent/<name>", "/api/netcheck/targets",
           "/api/netcheck/results", "/versions", "/logs", "/logs/view", "/replication", "/dms", "/dts", "/dms/task",

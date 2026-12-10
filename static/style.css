@@ -502,13 +502,17 @@ tr.grp-head td { background: var(--panel); border-top: 1px solid var(--line); pa
 .st-name { padding: 4px 8px; font-weight: 700; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-cells { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
 .st-cell { display: flex; flex-direction: column; align-items: center; padding: 2px 0 3px; }
-.st-cell + .st-cell { border-left: 1px solid rgba(0, 0, 0, .18); }
+.st-cell + .st-cell { border-left: 1px solid rgba(0, 0, 0, .12); }
 .st-cell .k { font-size: var(--fs-xs); opacity: .85; }
 .st-cell .v { font-weight: 700; font-variant-numeric: tabular-nums; }
-.lv-ok { background: #16a34a; color: #fff; }
-.lv-warn { background: #eab308; color: #1d2330; }
+.lv-ok { background: #fff; color: #1d2330; }
+.lv-warn { background: #facc15; color: #1d2330; }
 .lv-bad { background: #dc2626; color: #fff; }
 .lv-na { background: var(--head); color: var(--muted); }
-.lv-conn { background: var(--accent-soft); color: var(--text); }
+.st-chip.lv-ok { border: 1px solid var(--line); }
+/* 값이 바뀐 칸: 초록으로 세 번 깜박인 뒤 원래 색 */
+@keyframes st-flash { 0%, 50% { background: #16a34a; color: #fff; } 51%, 100% { } }
+.st-cell.st-flash { animation: st-flash .5s steps(1, end) 3; }
+.st-flash-sample { background: #16a34a; color: #fff; }
 .st-chip { display: inline-block; padding: 0 6px; border-radius: 3px; font-size: var(--fs-xs); }
 .st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }

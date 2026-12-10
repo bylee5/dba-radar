@@ -1,6 +1,7 @@
 """서버 상태: CloudWatch · CloudMonitor · vCenter 가짜 응답으로 칸 값 · 색 · 화면 확인 (실제 클라우드 접속 없음)."""
 import json
 import os
+import re
 import tempfile
 import time
 import unittest
@@ -65,27 +66,30 @@ class FakeAli:
 
 class BasicsTest(unittest.TestCase):
     def test_settings_and_level(self):
-        self.assertEqual((ST["warn"], ST["bad"], ST["data_path"]), (80, 90, "/data"))
+        self.assertEqual((ST["warn"], ST["bad"], ST["data_path"]), (60, 80, "/data"))
         st = ss.settings({"server_status": {"warn": 70, "bad": 85, "data_path": "/u01",
                                             "ali_metrics": {"PolarDB": {"conn": "my_conn"}}}})
         self.assertEqual((st["warn"], st["bad"], st["data_path"]), (70, 85, "/u01"))
         self.assertEqual(st["ali"]["PolarDB"]["conn"], "my_conn")
         self.assertEqual(st["ali"]["PolarDB"]["cpu"], "cluster_cpu_utilization")     # 나머지는 기본값 유지
         self.assertEqual(ss.ALI_METRICS["PolarDB"]["conn"], "cluster_total_connections")  # 기본값은 바뀌지 않음
-        self.assertEqual([ss.level(v, ST) for v in (None, 10, 79.9, 80, 89.9, 90, 100)],
+        self.assertEqual([ss.level(v, ST) for v in (None, 10, 59.9, 60, 79.9, 80, 100)],
                          ["na", "ok", "ok", "warn", "warn", "bad", "bad"])
         self.assertEqual((ss.gib_of("2 vCPU / 16 GiB"), ss.gib_of("0.5 GiB"), ss.gib_of("")), (16.0, 0.5, None))
 
     def test_tile_level_and_sort(self):
         a = ss.finish({**ss.new_tile(db("RDS", "a")), "cpu": 95.0, "mem": 10.0}, ST)
-        b = ss.finish({**ss.new_tile(db("RDS", "b")), "cpu": 85.0}, ST)
+        b = ss.finish({**ss.new_tile(db("RDS", "b")), "cpu": 65.0}, ST)
         c = ss.finish({**ss.new_tile(db("RDS", "c")), "cpu": 5.0, "data": {"pct": 50.0}}, ST)
         d = ss.finish(ss.new_tile(db("RDS", "d")), ST)
         e = ss.finish({**ss.new_tile(db("VM", "e", status="stopped")), "cpu": 99.0}, ST)
         self.assertEqual([t["level"] for t in (a, b, c, d, e)], ["bad", "warn", "ok", "na", "stopped"])
         self.assertEqual(a["lv"], {"cpu": "bad", "mem": "ok", "data": "na", "conn": "na"})
         self.assertEqual(d["why"]["cpu"], "값 없음")
-        self.assertEqual([t["id"] for t in sorted([e, d, c, b, a], key=ss.sort_key)], ["a", "b", "c", "d", "e"])
+        x = ss.finish({**ss.new_tile(db("RDS", "x", label="0-first")), "cpu": 1.0}, ST)
+        z = ss.finish({**ss.new_tile(db("RDS", "z", label="z-last")), "cpu": 99.0}, ST)
+        order = [t["id"] for t in sorted([z, e, d, x, c, b, a], key=ss.sort_key)]
+        self.assertEqual(order, ["x", "a", "b", "c", "d", "e", "z"])                 # 이름순 고정 (색과 무관)
         self.assertEqual(ss.summary([a, b, c, d, e]), {"bad": 1, "warn": 1, "ok": 1, "na": 1, "stopped": 1, "total": 5})
 
 
@@ -110,7 +114,7 @@ class AwsTest(unittest.TestCase):
         r = tiles["rds1"]
         self.assertEqual((r["cpu"], r["mem"], r["conn"]), (42.0, 75.0, 12))          # 메모리: 16 GiB 중 4 GiB 여유
         self.assertEqual((round(r["data"]["pct"]), r["data"]["used"], r["data"]["total"]), (80, 80 * GIB, 100 * GIB))
-        self.assertEqual((r["level"], r["lv"]["data"]), ("warn", "warn"))
+        self.assertEqual((r["level"], r["lv"]["data"], r["lv"]["mem"], r["lv"]["cpu"]), ("bad", "bad", "warn", "ok"))
         a = tiles["au1"]
         self.assertEqual((a["level"], a["conn"], a["data"]["pct"], a["data"]["used"]), ("bad", 300, None, 250 * GIB))
         self.assertIn("자동으로 늘어나", a["why"]["data_pct"])
@@ -289,8 +293,11 @@ class StatusPageTest(unittest.TestCase):
         self.assertGreaterEqual(tiles, 15)
         for kind in ("RDS", "Aurora", "EC2", "VM", "AliRDS", "PolarDB", "ECS"):
             self.assertIn(f'href="?kind={kind}"', body)
-        first = body.split('class="st-tile ')[1]
-        self.assertTrue(first.startswith("st-bad"))                                        # 문제 있는 서버가 앞
+        names = re.findall(r'<div class="st-name">([^<]+)</div>', body)
+        self.assertEqual(names, sorted(names, key=str.lower))                              # 이름순 고정
+        self.assertIn('data-f="cpu"', body)
+        self.assertIn("1분마다", body)
+        self.assertIn("/api/server-status", body)
         self.assertIn("<span class=\"k\">cpu</span>", body)
         self.assertIn("<span class=\"k\">conn</span>", body)
         self.assertIn("st-stopped", body)                                                  # 꺼진 VM
@@ -300,6 +307,22 @@ class StatusPageTest(unittest.TestCase):
         vm = self.client.get("/metrics?kind=VM").get_data(as_text=True)
         self.assertEqual(vm.count('class="st-tile '), 6)
         self.assertIn("/data 사용", vm)
+
+    def test_refresh_api(self):
+        r = self.client.get("/api/server-status?kind=VM")
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertEqual(j["count"], 6)
+        self.assertEqual(j["html"].count('class="st-tile '), 6)
+        self.assertEqual(j["html"].count('data-f="'), 24)                                   # 타일마다 네 칸
+        self.assertNotIn("<html", j["html"])                                                # 타일만 (페이지 전체 X)
+        self.assertEqual(j["total"], 6)
+        self.assertTrue(j["at"][:4].isdigit())
+        page = self.client.get("/metrics?kind=VM").get_data(as_text=True)
+        tiles_page = page.split('id="st">')[1].split('<p class="muted" id="st-empty"')[0]
+        self.assertEqual(re.findall(r'data-key="([^"]+)"', tiles_page), re.findall(r'data-key="([^"]+)"', j["html"]))
+        issue = self.client.get("/api/server-status?lv=issue").get_json()
+        self.assertTrue(all(c in ("st-bad", "st-warn") for c in re.findall(r'class="st-tile (st-\w+)"', issue["html"])))
 
     def test_dashboard_card(self):
         self.A.svc().server_status(max_age=0)

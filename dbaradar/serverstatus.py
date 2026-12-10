@@ -40,7 +40,7 @@ def settings(cfg: dict) -> dict:
     ali = {k: dict(v) for k, v in ALI_METRICS.items()}
     for k, v in (s.get("ali_metrics") or {}).items():
         ali.setdefault(k, {}).update(v or {})
-    return {"warn": float(s.get("warn", 80)), "bad": float(s.get("bad", 90)),
+    return {"warn": float(s.get("warn", 60)), "bad": float(s.get("bad", 80)),
             "data_path": str(s.get("data_path") or "/data"), "ali": ali}
 
 
@@ -101,10 +101,8 @@ def summary(tiles: list[dict]) -> dict:
 
 
 def sort_key(t: dict) -> tuple:
-    """문제 있는 서버가 앞: 빨강 → 노랑 → 정상 → 값 없음 → 중지. 같은 색 안에서는 가장 높은 % 순."""
-    order = {"bad": 0, "warn": 1, "ok": 2, "na": 3, "stopped": 4}[t["level"]]
-    top = max([v for v in (t["cpu"], t["mem"], (t["data"] or {}).get("pct")) if v is not None], default=0)
-    return (order, -top, t["name"].lower())
+    """서버 순서는 고정 (이름순 → 계정 · 리전) — 값이 바뀌어도 타일 자리는 그대로, 칸 색만 바뀐다."""
+    return (t["name"].lower(), t["account"], t["region"], t["key"])
 
 
 # --------------------------------------------------------------------------- AWS (CloudWatch)

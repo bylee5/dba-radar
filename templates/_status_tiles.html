@@ -1,0 +1,22 @@
+{# 서버 상태 타일 (화면 처음 그릴 때와 1분마다 갱신 API 가 함께 씀). 칸마다 data-f 로 구분해 바뀐 칸만 고친다 #}
+{% macro size(v) -%}
+  {%- if v is none %}-{% elif v >= 1024 ** 4 %}{{ '%.1f'|format(v / 1024 ** 4) }} TiB{% else %}{{ '%.0f'|format(v / 1024 ** 3) }} GiB{% endif -%}
+{%- endmacro %}
+{% macro pct(v) -%}{% if v is none %}-{% else %}{{ '%.0f'|format(v) }}%{% endif %}{%- endmacro %}
+  {% for t in tiles %}
+{% set d = t.data or {'pct': none, 'used': none, 'total': none, 'path': none} %}
+<a class="st-tile st-{{ t.level }}" data-key="{{ t.key }}" href="{{ url_for('db_detail', key=t.key) }}"
+   data-q="{{ [t.name, t.id, t.account, t.region, t.kind, t.engine]|join(' ')|lower }}"
+   title="{{ t.name }} — {{ t.account }} / {{ t.region }} / {{ t.kind }}{% if t.engine %} · {{ t.engine }}{% endif %}{% if t.spec %} · {{ t.spec }}{% endif %}{% if t.stopped %} (중지됨){% endif %}">
+  <div class="st-name">{{ t.name }}</div>
+  <div class="st-cells">
+    <div class="st-cell lv-{{ t.lv.cpu }}" data-f="cpu" title="CPU 사용률{% if t.why.cpu %} — {{ t.why.cpu }}{% endif %}"><span class="k">cpu</span><span class="v">{{ pct(t.cpu) }}</span></div>
+    <div class="st-cell lv-{{ t.lv.mem }}" data-f="mem" title="메모리 사용률{% if t.why.mem %} — {{ t.why.mem }}{% elif t.why.mem_note %} ({{ t.why.mem_note }}){% endif %}"><span class="k">mem</span><span class="v">{{ pct(t.mem) }}</span></div>
+    <div class="st-cell lv-{{ t.lv.data if d.pct is not none else ('ok' if d.used else 'na') }}" data-f="data"
+         title="{{ d.path or st.data_path }}{% if d.used is not none %} 사용 {{ size(d.used) }}{% if d.total %} / {{ size(d.total) }}{% endif %}{% endif %}{% if t.why.data %} — {{ t.why.data }}{% elif t.why.data_pct %} — {{ t.why.data_pct }}{% endif %}">
+      <span class="k">data</span><span class="v">{% if d.pct is not none %}{{ pct(d.pct) }}{% elif d.used %}{{ size(d.used) }}{% else %}-{% endif %}</span></div>
+    <div class="st-cell lv-{{ 'ok' if (t.conn is not none or t.conn_pct is not none) else 'na' }}" data-f="conn" title="DB 연결 수{% if t.conn is none and t.conn_pct is not none %} (최대 연결 대비 %){% endif %}{% if t.why.conn %} — {{ t.why.conn }}{% endif %}">
+      <span class="k">conn</span><span class="v">{% if t.conn is not none %}{{ '{:,}'.format(t.conn) }}{% elif t.conn_pct is not none %}{{ pct(t.conn_pct) }}{% else %}-{% endif %}</span></div>
+  </div>
+</a>
+{% endfor %}
